@@ -546,7 +546,7 @@ class BrowserActivity : Activity() {
         val key = stable ?: return
         if (playedKey == key) return
         playedKey = key
-        val delay = Settings.autoDelay(this) + rnd.nextInt(0, 400)
+        val delay = Settings.autoDelay(this) + rnd.nextInt(400)
         val from = move.substring(0, 2)
         val to = move.substring(2, 4)
         main.postDelayed({
