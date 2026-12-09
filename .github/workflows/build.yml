@@ -1,0 +1,57 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      # O Stockfish demora ~8 min para compilar; depois da 1ª vez ele vem do cache (build em ~2 min).
+      - name: Cache do Stockfish
+        id: sfcache
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/jniLibs/arm64-v8a/libstockfish.so
+          key: stockfish-sf_17.1-armv8-dotprod-ndk26
+
+      - name: Instalar NDK
+        if: steps.sfcache.outputs.cache-hit != 'true'
+        run: |
+          sdkmanager "ndk;26.1.10909125"
+          echo "NDK_BIN=$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_ENV
+
+      # armv8-dotprod usa as instruções SDOT da CPU (Cortex-A75/A55 e mais novos, ex.: Moto G14):
+      # o motor fica bem mais rápido. Se algum dia der erro de CPU, troque por ARCH=armv8.
+      - name: Compilar Stockfish (ARM64 dotprod)
+        if: steps.sfcache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch sf_17.1 https://github.com/official-stockfish/Stockfish.git
+          cd Stockfish/src
+          export PATH="$NDK_BIN:$PATH"
+          make -j4 build ARCH=armv8-dotprod COMP=ndk
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
+          "$NDK_BIN/llvm-strip" stockfish
+          cp stockfish "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Compilar APK (release)
+        run: gradle assembleRelease --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MelhorJogadorDeXadrez-apk
+          path: app/build/outputs/apk/release/app-release.apk
