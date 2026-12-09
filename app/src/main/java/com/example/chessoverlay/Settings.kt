@@ -2,27 +2,27 @@ package com.example.chessoverlay
 
 import android.content.Context
 
-/** Parâmetros que o motor e a captura usam. Montados a partir do modo e do nº de linhas escolhidos. */
+/** Parametros que o motor e a captura usam. Montados a partir do modo e do no de linhas escolhidos. */
 data class EngineConfig(
     val threads: Int,
     val hashMb: Int,
     val multiPv: Int,
-    val moveMs: Int,        // tempo máximo de análise por posição
-    val minMs: Int,         // tempo mínimo antes de poder parar cedo
-    val earlyDepth: Int,    // profundidade mínima para parar cedo
-    val earlyStable: Int,   // nº de profundidades seguidas com o mesmo melhor lance para parar cedo
-    val captureWidth: Int   // largura da captura de tela (menor = menos lag)
+    val moveMs: Int,
+    val minMs: Int,
+    val earlyDepth: Int,
+    val earlyStable: Int,
+    val captureWidth: Int
 )
 
 object Settings {
-    val MODES = arrayOf("Leve", "Equilibrado", "Máximo")
+    val MODES = arrayOf("Leve", "Equilibrado", "Maximo")
     val MODE_INFO = arrayOf(
         "menos calor e lag no celular",
-        "bom equilíbrio (recomendado)",
-        "força total para vencer bots (esquenta mais)"
+        "bom equilibrio (recomendado)",
+        "forca total para vencer bots (esquenta mais)"
     )
 
-    val PANELS = arrayOf("Completo", "Compacto (só o melhor)", "Sem painel (só setas)")
+    val PANELS = arrayOf("Completo", "Compacto (so o melhor)", "Sem painel (so setas)")
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("cfg", 0)
 
@@ -34,6 +34,11 @@ object Settings {
 
     fun nextMode(ctx: Context) { prefs(ctx).edit().putInt("mode", (mode(ctx) + 1) % 3).apply() }
     fun nextLines(ctx: Context) { prefs(ctx).edit().putInt("lines", lines(ctx) % 3 + 1).apply() }
+
+    // modo navegador: jogar o lance sozinho e com quanto atraso (parece humano)
+    fun auto(ctx: Context): Boolean = prefs(ctx).getBoolean("auto", false)
+    fun setAuto(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("auto", on).apply() }
+    fun autoDelay(ctx: Context): Int = prefs(ctx).getInt("autoDelay", 1200)
 
     fun build(ctx: Context): EngineConfig {
         val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
