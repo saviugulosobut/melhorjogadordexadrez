@@ -31,7 +31,7 @@ class MainActivity : Activity() {
         }
         root.addView(TextView(this).apply {
             textSize = 16f
-            text = "Melhor Jogador de Xadrez v4\n\n" +
+            text = "Melhor Jogador de Xadrez v5\n\n" +
                 "Uso: só em partidas contra bots, treino ou análise.\n\n" +
                 "1. Escolha o modo e o nº de setas abaixo.\n" +
                 "2. Toque em Iniciar e conceda as permissões.\n" +

@@ -70,32 +70,37 @@ class UciEngine(
     private var appliedThreads = -1
 
     init {
-        val bin = File(ctx.applicationInfo.nativeLibraryDir, "libstockfish.so")
-        require(bin.exists()) { "libstockfish.so não encontrado (veja o README)" }
-        check(cpuHasDotProd()) { "este celular não tem suporte à CPU do motor (dotprod). Veja o README." }
-
-        // tenta rodar com prioridade baixa (nice) para não travar o jogo; se não der, roda normal
-        var ok = false
         try {
-            ok = handshake(ProcessBuilder("/system/bin/sh", "-c", "exec nice -n 8 '${bin.absolutePath}'"))
-        } catch (_: Exception) {}
-        if (!ok) {
-            killQuiet()
-            check(handshake(ProcessBuilder(bin.absolutePath))) { "o motor não respondeu" }
-        }
+            val bin = File(ctx.applicationInfo.nativeLibraryDir, "libstockfish.so")
+            require(bin.exists()) { "libstockfish.so não encontrado (veja o README)" }
+            check(cpuHasDotProd()) { "este celular não tem suporte à CPU do motor (dotprod). Veja o README." }
 
-        send("setoption name Hash value ${cfg.hashMb}")
-        send("setoption name MultiPV value ${cfg.multiPv}")
-        send("setoption name UCI_ShowWDL value true")
-        val t = threadsNow().coerceAtLeast(1)
-        appliedThreads = t
-        send("setoption name Threads value $t")
-        send("isready")
-        while (true) {
-            val l = inp.readLine() ?: error("motor encerrou")
-            if (l.startsWith("readyok")) break
+            // tenta rodar com prioridade baixa (nice) para não travar o jogo; se não der, roda normal
+            var ok = false
+            try {
+                ok = handshake(ProcessBuilder("/system/bin/sh", "-c", "exec nice -n 8 '${bin.absolutePath}'"))
+            } catch (_: Exception) {}
+            if (!ok) {
+                killQuiet()
+                check(handshake(ProcessBuilder(bin.absolutePath))) { "o motor não respondeu" }
+            }
+
+            send("setoption name Hash value ${cfg.hashMb}")
+            send("setoption name MultiPV value ${cfg.multiPv}")
+            send("setoption name UCI_ShowWDL value true")
+            val t = threadsNow().coerceAtLeast(1)
+            appliedThreads = t
+            send("setoption name Threads value $t")
+            send("isready")
+            while (true) {
+                val l = inp.readLine() ?: error("motor encerrou")
+                if (l.startsWith("readyok")) break
+            }
+            Thread { readLoop() }.apply { isDaemon = true; name = "uci-reader"; start() }
+        } catch (e: Throwable) {
+            killQuiet()
+            throw e
         }
-        Thread { readLoop() }.apply { isDaemon = true; name = "uci-reader"; start() }
     }
 
     private fun cpuHasDotProd(): Boolean {

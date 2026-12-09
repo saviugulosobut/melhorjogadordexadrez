@@ -65,6 +65,7 @@ class CaptureService : Service() {
     private var capH = 0
     private var shot: Bitmap? = null
     @Volatile private var lastFull = 0L
+    @Volatile private var frameSeq = 0L        // conta quadros novos recebidos da captura
     @Volatile private var paused = false
     @Volatile private var reanalyse = false     // motor reiniciou: refaz a análise da posição atual sem apagar as setas
     private var analysedKey: String? = null     // posição que já está analisada/na tela
@@ -123,19 +124,19 @@ class CaptureService : Service() {
                 engine = e
                 reanalyse = true
             } catch (ex: Exception) {
-                onEngineDead("Motor: ${ex.message}")
+                onEngineDead("Motor: ${ex.message}", 3)
             }
         }.start()
     }
 
-    private fun onEngineDead(m: String) {
+    private fun onEngineDead(m: String, maxTries: Int = 8) {
         val old = engine
         engine = null
         if (old != null) Thread { old.close() }.start()
         if (!running) return
         engineTries++
-        if (engineTries <= 8) {
-            say("Motor reiniciando ($engineTries/8)…")
+        if (engineTries <= maxTries) {
+            say("Motor reiniciando ($engineTries)…")
             main.postDelayed({ if (running) startEngine() }, 1200)
         } else {
             say(m, true)
@@ -172,7 +173,7 @@ class CaptureService : Service() {
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle(if (paused) "Melhor Jogador de Xadrez (pausado)" else "Melhor Jogador de Xadrez ativo")
+            .setContentTitle(if (paused) "Melhor Jogador de Xadrez v5 (pausado)" else "Melhor Jogador de Xadrez v5 ativo")
             .setContentText("Toque para parar")
             .setContentIntent(stop)
             .addAction(android.R.drawable.ic_media_pause, if (paused) "Retomar" else "Pausar", toggle)
@@ -182,6 +183,7 @@ class CaptureService : Service() {
     private fun startAsForeground() {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Overlay", NotificationManager.IMPORTANCE_LOW))
+        try { nm.cancel(2) } catch (_: Exception) {}
         val n = buildNotification()
         if (Build.VERSION.SDK_INT >= 29)
             startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
@@ -251,6 +253,7 @@ class CaptureService : Service() {
         mp.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 main.post {
+                    if (!running) return@post
                     say("A transmissão de tela foi encerrada. Toque na notificação para reconectar.", true)
                     notifyReconnect()
                     stopSelf()
@@ -300,12 +303,12 @@ class CaptureService : Service() {
 
     /** Com seta na tela: só olha se o tabuleiro (fora das setas) mudou. Só esconde a seta se mudou. */
     private fun lightCycle(segs: FloatArray) {
-        var needFull: Boolean
+        var needFull = true
         try {
             val br = boardReader
             val bmp = grab()
             needFull = br == null || bmp == null || !br.isCalibrated() ||
-                candidate != stable ||
+                candidate != stable || reanalyse ||
                 SystemClock.uptimeMillis() - lastFull > FULL_EVERY ||
                 br.changedSince(bmp, segs)
         } catch (e: Exception) {
@@ -318,18 +321,30 @@ class CaptureService : Service() {
     private fun fullCycle(hide: Boolean) {
         var restored = !hide
         try {
+            var bmp: Bitmap?
+            var fresh = true
             if (hide) {
+                val before = frameSeq
                 main.post { overlay?.visibility = View.INVISIBLE }
                 Thread.sleep(HIDE_MS)
+                bmp = grab()
+                // espera chegar um quadro NOVO (sem a seta); se não vier, não lê um print velho
+                var tries = 0
+                while (frameSeq == before && tries++ < 12) { Thread.sleep(30); bmp = grab() }
+                fresh = frameSeq != before
+                restored = true
+                main.post { if (!paused) overlay?.visibility = View.VISIBLE }
+            } else {
+                bmp = grab()
             }
-            val bmp = grab()
-            if (!restored) { restored = true; main.post { overlay?.visibility = View.VISIBLE } }
-            lastFull = SystemClock.uptimeMillis()
-            if (bmp != null) process(bmp)
+            if (fresh) {
+                lastFull = SystemClock.uptimeMillis()
+                if (bmp != null) process(bmp)
+            }
         } catch (e: Exception) {
             // ignora e tenta de novo no próximo ciclo
         } finally {
-            if (!restored) main.post { overlay?.visibility = View.VISIBLE }
+            if (!restored) main.post { if (!paused) overlay?.visibility = View.VISIBLE }
             busy.set(false)
         }
     }
@@ -352,6 +367,7 @@ class CaptureService : Service() {
                 val b = shot?.takeIf { it.width == w && it.height == h }
                     ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { shot = it }
                 b.copyPixelsFromBuffer(p.buffer)
+                frameSeq++
             } catch (e: Exception) {
                 // quadro inválido: usa o anterior
             } finally { img.close() }
@@ -360,6 +376,7 @@ class CaptureService : Service() {
     }
 
     private fun process(bmp: Bitmap) {
+        if (paused) return
         val br = boardReader ?: return
 
         if (!br.isCalibrated()) {

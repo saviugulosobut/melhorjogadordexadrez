@@ -10,8 +10,8 @@ android {
         applicationId = "com.example.chessoverlay"
         minSdk = 26
         targetSdk = 34
-        versionCode = 40
-        versionName = "4.0"
+        versionCode = 50
+        versionName = "5.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes {

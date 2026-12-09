@@ -9,7 +9,7 @@
     <application
         android:allowBackup="false"
         android:extractNativeLibs="true"
-        android:label="Melhor Jogador de Xadrez"
+        android:label="Melhor Jogador de Xadrez v5"
         android:theme="@android:style/Theme.DeviceDefault.Light">
 
         <activity android:name=".MainActivity" android:exported="true">

@@ -1,4 +1,4 @@
-# Melhor Jogador de Xadrez v4
+# Melhor Jogador de Xadrez v5
 
 Overlay para Android que lê o tabuleiro (chess.com e lichess) e desenha setas com os melhores lances do Stockfish 17.1
 (laranja = melhor, azul = 2º, roxo = 3º), com avaliação, % de vitória, profundidade e continuação.
@@ -7,9 +7,9 @@ Use apenas em partidas contra bots, treino ou análise.
 ## Compilar na nuvem (sem PC)
 1. Crie um repositório no GitHub e envie esta pasta inteira (inclui `.github/workflows/build.yml`).
 2. Aba **Actions** > *Build APK*. A 1ª vez leva ~10 min (compila o Stockfish); as próximas ~2 min (cache).
-3. Baixe o artefato **MelhorJogadorDeXadrez-apk**, extraia o `app-release.apk` e instale.
+3. Baixe o artefato **MelhorJogadorDeXadrez-v5-apk**, extraia o `app-release.apk` e instale.
 
-## Novidades da v4
+## Novidades da v5
 - **Casas pintadas**: a casa de origem e a de destino do melhor lance ficam coloridas, além da seta.
 - **Painel de texto à escolha** (botão no app): Completo, Compacto (só o melhor lance + previsão) ou Sem painel (só setas).
 - **Pausar / Retomar** direto na notificação: esconde tudo e o motor descansa, sem precisar parar o app.
