@@ -16,6 +16,8 @@ jobs:
           java-version: 17
 
       - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
 
       # O Stockfish demora ~8 min para compilar; depois da 1ª vez ele vem do cache (build em ~2 min).
       - name: Cache do Stockfish
