@@ -31,19 +31,30 @@ class MainActivity : Activity() {
         }
         root.addView(TextView(this).apply {
             textSize = 16f
-            text = "Melhor Jogador de Xadrez v5\n\n" +
-                "Uso: só em partidas contra bots, treino ou análise.\n\n" +
-                "1. Escolha o modo e o nº de setas abaixo.\n" +
-                "2. Toque em Iniciar e conceda as permissões.\n" +
-                "3. Abra o chess.com numa partida NOVA (peças na posição inicial) para o app se calibrar. " +
-                "Depois de calibrado, ele funciona até no meio de uma partida.\n" +
-                "4. Quando for sua vez, as setas mostram os melhores lances (a casa de origem e a de destino ficam pintadas).\n" +
-                "5. Na notificação há o botão Pausar/Retomar para esconder tudo sem parar o app."
+            text = "Melhor Jogador de Xadrez v6\n\n" +
+                "DOIS MODOS:\n\n" +
+                "A) NAVEGADOR DO APP (recomendado, online e bots)\n" +
+                "O chess.com abre dentro do app e o tabuleiro e lido pela propria pagina: " +
+                "sem captura de tela, sem calibracao e sem seta piscando. Funciona em partida online, " +
+                "contra bots e invertido (jogando de pretas).\n" +
+                "1. Toque em Abrir no navegador do app.\n" +
+                "2. Entre com usuario e senha (login pelo Google costuma ser recusado dentro do app).\n" +
+                "3. Escolha uma partida. As setas aparecem na sua vez.\n" +
+                "4. Auto: on joga o lance sozinho com atraso.\n\n" +
+                "B) SOBREPOSICAO (modo antigo, so para bots/analise)\n" +
+                "1. Escolha o modo e o no de setas abaixo.\n" +
+                "2. Toque em Iniciar e conceda as permissoes.\n" +
+                "3. Abra o chess.com numa partida NOVA (posicao inicial) para calibrar.\n" +
+                "4. Na notificacao ha Pausar/Retomar."
         })
         fun btn(label: String, action: () -> Unit): Button = Button(this).apply {
             text = label
             setOnClickListener { action() }
             root.addView(this, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        btn("Abrir no navegador do app (online)") {
+            startActivity(Intent(this, BrowserActivity::class.java))
         }
 
         modeBtn = btn("") { Settings.nextMode(this); refresh() }
@@ -52,13 +63,13 @@ class MainActivity : Activity() {
         linesBtn = btn("") { Settings.nextLines(this); refresh() }
         panelBtn = btn("") { Settings.nextPanel(this); refresh() }
 
-        btn("Iniciar") { start() }
-        btn("Parar") {
+        btn("Iniciar sobreposicao (modo antigo)") { start() }
+        btn("Parar sobreposicao") {
             startService(Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
         }
-        btn("Recalibrar (apagar calibração)") {
+        btn("Recalibrar (apagar calibracao)") {
             getSharedPreferences("calib", 0).edit().clear().apply()
-            Toast.makeText(this, "Calibração apagada", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Calibracao apagada", Toast.LENGTH_SHORT).show()
         }
         refresh()
         setContentView(ScrollView(this).apply { addView(root) })
@@ -73,15 +84,15 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         val m = Settings.mode(this)
-        modeBtn.text = "Modo: ${Settings.MODES[m]}"
-        modeInfo.text = "${Settings.MODES[m]}: ${Settings.MODE_INFO[m]}. Vale na próxima vez que tocar em Iniciar."
-        linesBtn.text = "Setas (melhores lances): ${Settings.lines(this)}"
-        panelBtn.text = "Painel de texto: ${Settings.PANELS[Settings.panel(this)]}"
+        modeBtn.text = "Modo: " + Settings.MODES[m]
+        modeInfo.text = Settings.MODES[m] + ": " + Settings.MODE_INFO[m] + ". Vale na proxima vez que tocar em Iniciar."
+        linesBtn.text = "Setas (melhores lances): " + Settings.lines(this)
+        panelBtn.text = "Painel de texto: " + Settings.PANELS[Settings.panel(this)]
     }
 
     private fun start() {
         if (!AndroidSettings.canDrawOverlays(this)) {
-            startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + packageName)))
             return
         }
         if (Build.VERSION.SDK_INT >= 33 &&
