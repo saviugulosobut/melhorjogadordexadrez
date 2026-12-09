@@ -45,6 +45,22 @@ class OverlayView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+    /** Segmentos das setas em "unidades de casa" do tabuleiro (usado para ignorá-las ao detectar mudanças sem esconder a seta). */
+    fun segmentsInSquares(): FloatArray? {
+        val b = board ?: return null
+        val list = arrows
+        if (list.isEmpty() || b.size <= 0) return null
+        val s = b.size / 8f
+        val out = FloatArray(list.size * 4)
+        list.forEachIndexed { i, a ->
+            out[i * 4] = (a.x1 - b.x) / s
+            out[i * 4 + 1] = (a.y1 - b.y) / s
+            out[i * 4 + 2] = (a.x2 - b.x) / s
+            out[i * 4 + 3] = (a.y2 - b.y) / s
+        }
+        return out
+    }
+
     fun clear() {
         if (arrows.isEmpty()) return
         arrows = emptyList(); drawOrder = emptyList()

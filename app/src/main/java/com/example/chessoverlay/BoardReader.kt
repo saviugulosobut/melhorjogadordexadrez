@@ -31,6 +31,7 @@ class BoardReader(private val ctx: Context) {
         private const val BOARD_TOL = 14
         private const val FG_DIST = 40
         private const val OCC_MIN = 0.12f
+        private const val LP = 8   // pontos de amostra por lado de cada casa (detecção leve de mudança)
     }
 
     private class Sq(val fg: FloatArray, val occupied: Boolean, val lum: Float)
@@ -46,6 +47,8 @@ class BoardReader(private val ctx: Context) {
     private var buf = IntArray(0)          // pixels só da região do tabuleiro (reaproveitado)
     private var lastSig = 0
     private var lastRead: Reading? = null
+    private var lightRef: IntArray? = null     // cores amostradas da última leitura completa (sem setas na tela)
+    private var lightRect: BoardRect? = null
 
     init { load() }
 
@@ -146,6 +149,57 @@ class BoardReader(private val ctx: Context) {
         return hash
     }
 
+    // ---------- detecção leve de mudança (sem esconder as setas) ----------
+
+    private fun sampleLight(r: BoardRect, out: IntArray) {
+        val s = r.size / 8f
+        var k = 0
+        for (row in 0..7) for (col in 0..7) for (j in 0 until LP) for (i in 0 until LP) {
+            val x = ((col + (i + 0.5f) / LP) * s).toInt().coerceIn(0, r.size - 1)
+            val y = ((row + (j + 0.5f) / LP) * s).toInt().coerceIn(0, r.size - 1)
+            out[k++] = buf[y * r.size + x]
+        }
+    }
+
+    private fun nearAny(segs: FloatArray, u: Float, v: Float): Boolean {
+        var i = 0
+        while (i + 3 < segs.size) {
+            val x1 = segs[i]; val y1 = segs[i + 1]
+            val dx = segs[i + 2] - x1; val dy = segs[i + 3] - y1
+            val l2 = dx * dx + dy * dy
+            var t = if (l2 > 0f) ((u - x1) * dx + (v - y1) * dy) / l2 else 0f
+            t = t.coerceIn(0f, 1f)
+            val px = x1 + t * dx - u; val py = y1 + t * dy - v
+            if (px * px + py * py < 0.30f) return true
+            i += 4
+        }
+        return false
+    }
+
+    /**
+     * Compara o print atual (COM setas na tela) com a última leitura limpa, ignorando os pontos
+     * perto das setas. Devolve true se o tabuleiro parece ter mudado (e aí vale esconder a seta e reler).
+     */
+    fun changedSince(bmp: Bitmap, segs: FloatArray?): Boolean {
+        val r = lightRect ?: return true
+        val ref = lightRef ?: return true
+        if (rect != r) return true
+        if (!loadRegion(bmp, r)) return true
+        val s = r.size / 8f
+        var diff = 0
+        var k = 0
+        for (row in 0..7) for (col in 0..7) for (j in 0 until LP) for (i in 0 until LP) {
+            val idx = k++
+            val u = col + (i + 0.5f) / LP
+            val v = row + (j + 0.5f) / LP
+            if (segs != null && nearAny(segs, u, v)) continue
+            val x = (u * s).toInt().coerceIn(0, r.size - 1)
+            val y = (v * s).toInt().coerceIn(0, r.size - 1)
+            if (dist(buf[y * r.size + x], ref[idx]) > 36) diff++
+        }
+        return diff >= 4
+    }
+
     // ---------- análise de uma casa ----------
 
     private fun pix(size: Int, x: Float, y: Float): Int =
@@ -228,6 +282,9 @@ class BoardReader(private val ctx: Context) {
     fun read(bmp: Bitmap, w: Int, h: Int): Reading? {
         val t = templates ?: return null
         val r = obtain(bmp, w, h) ?: return null
+
+        val ref = lightRef ?: IntArray(LP * LP * 64).also { lightRef = it }
+        sampleLight(r, ref); lightRect = r
 
         val sig = signature(r.size)
         val prev = lastRead

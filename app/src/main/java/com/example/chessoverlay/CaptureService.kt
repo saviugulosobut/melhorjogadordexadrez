@@ -19,6 +19,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.View
@@ -33,10 +34,11 @@ class CaptureService : Service() {
         const val ACTION_STOP = "com.example.chessoverlay.STOP"
         private const val CHANNEL = "capture"
         private const val NOTIF_ID = 1
-        private const val HIDE_MS = 110L      // tempo com a seta escondida para o print sair limpo
+        private const val HIDE_MS = 140L      // tempo com a seta escondida para o print sair limpo
         private const val POLL_IDLE = 250L    // sem seta na tela: não precisa esconder nada, pode ser rápido
-        private const val POLL_ARROW = 700L   // com seta na tela: cada captura faz a seta piscar
+        private const val POLL_ARROW = 350L   // com seta na tela: checagem leve (não esconde nada, não pisca)
         private const val POLL_LOST = 1000L   // tabuleiro não está na tela: economiza bateria
+        private const val FULL_EVERY = 8000L  // de tempos em tempos faz uma releitura completa por segurança
         private val MOVE = Regex("[a-h][1-8][a-h][1-8][qrbn]?")
     }
 
@@ -61,6 +63,15 @@ class CaptureService : Service() {
     private var capW = 0
     private var capH = 0
     private var shot: Bitmap? = null
+    @Volatile private var lastFull = 0L
+
+    // atualização calma do painel/setas (evita ficar piscando a cada profundidade do motor)
+    private var uiArrows: List<Arrow> = emptyList()
+    private var uiRect: BoardRect? = null
+    private var uiGen = 0
+    private var uiSig = ""
+    private var uiAt = 0L
+    private val uiRun = Runnable { applyUi() }
 
     private var candidate: String? = null
     private var stable: String? = null
@@ -161,7 +172,12 @@ class CaptureService : Service() {
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val mp = mpm.getMediaProjection(code, data)
         mp.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() { main.post { stopSelf() } }
+            override fun onStop() {
+                main.post {
+                    say("A transmissão de tela foi encerrada. Toque em Iniciar de novo.", true)
+                    stopSelf()
+                }
+            }
         }, main)
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -185,33 +201,64 @@ class CaptureService : Service() {
             if (!running) return
             if (busy.compareAndSet(false, true)) {
                 val ov = overlay
-                var hide = false
-                // só esconde a seta quando ela existe (senão nem precisa piscar)
-                if (ov != null && ov.hasArrow) { ov.visibility = View.INVISIBLE; hide = true }
-                val mustRestore = hide
-                vision.execute {
-                    var restored = !mustRestore
-                    try {
-                        if (mustRestore) Thread.sleep(HIDE_MS)
-                        val bmp = grab()
-                        if (!restored) { restored = true; main.post { overlay?.visibility = View.VISIBLE } }
-                        if (bmp != null) process(bmp)
-                    } catch (e: Exception) {
-                        // ignora e tenta de novo no próximo ciclo
-                    } finally {
-                        if (!restored) main.post { overlay?.visibility = View.VISIBLE }
-                        busy.set(false)
+                val has = ov != null && ov.hasArrow
+                val segs = if (has) ov?.segmentsInSquares() else null
+                try {
+                    vision.execute {
+                        when {
+                            !has -> fullCycle(false)          // sem seta: lê direto
+                            segs == null -> fullCycle(true)
+                            else -> lightCycle(segs)          // com seta: checa sem esconder nada
+                        }
                     }
+                } catch (e: Exception) {
+                    busy.set(false)
                 }
             }
             main.postDelayed(this, nextDelay())
         }
     }
 
+    /** Com seta na tela: só olha se o tabuleiro (fora das setas) mudou. Só esconde a seta se mudou. */
+    private fun lightCycle(segs: FloatArray) {
+        var needFull: Boolean
+        try {
+            val br = boardReader
+            val bmp = grab()
+            needFull = br == null || bmp == null || !br.isCalibrated() ||
+                candidate != stable ||
+                SystemClock.uptimeMillis() - lastFull > FULL_EVERY ||
+                br.changedSince(bmp, segs)
+        } catch (e: Exception) {
+            needFull = true
+        }
+        if (needFull) fullCycle(true) else busy.set(false)
+    }
+
+    /** Leitura completa; com [hide] esconde a seta por um instante para o print sair limpo. */
+    private fun fullCycle(hide: Boolean) {
+        var restored = !hide
+        try {
+            if (hide) {
+                main.post { overlay?.visibility = View.INVISIBLE }
+                Thread.sleep(HIDE_MS)
+            }
+            val bmp = grab()
+            if (!restored) { restored = true; main.post { overlay?.visibility = View.VISIBLE } }
+            lastFull = SystemClock.uptimeMillis()
+            if (bmp != null) process(bmp)
+        } catch (e: Exception) {
+            // ignora e tenta de novo no próximo ciclo
+        } finally {
+            if (!restored) main.post { overlay?.visibility = View.VISIBLE }
+            busy.set(false)
+        }
+    }
+
     private fun nextDelay(): Long {
         if (missStreak >= 4) return POLL_LOST
         val ov = overlay ?: return POLL_IDLE
-        return if (ov.hasSuggestion) POLL_ARROW else if (ov.hasArrow) 450L else POLL_IDLE
+        return if (ov.hasArrow) POLL_ARROW else POLL_IDLE
     }
 
     /** Pega o quadro mais novo. Reaproveita o mesmo Bitmap; se não veio quadro novo, usa o último. */
@@ -301,7 +348,7 @@ class CaptureService : Service() {
             } else {
                 arrows.add(predArrow(best.move, best.pv.getOrNull(1), "então", rs, userWhite))
             }
-            main.post { if (myGen == gen) overlay?.setLines(arrows, rs) }
+            main.post { showLines(myGen, arrows, rs) }
         }
     }
 
@@ -334,7 +381,35 @@ class CaptureService : Service() {
         return Pair(r.x + (col + 0.5f) * s, r.y + (row + 0.5f) * s)
     }
 
-    private fun clearArrow() { main.post { overlay?.clear() } }
+    private fun clearArrow() {
+        main.post {
+            main.removeCallbacks(uiRun)
+            uiSig = ""; uiAt = 0L
+            overlay?.clear()
+        }
+    }
+
+    private fun sigOf(a: List<Arrow>) =
+        a.joinToString("|") { "${it.rank}:${it.x1.toInt()},${it.y1.toInt()}>${it.x2.toInt()},${it.y2.toInt()}" }
+
+    /** Roda na thread principal. Lance novo aparece rápido; só o texto (profundidade, %) muda devagar. */
+    private fun showLines(g: Int, arrows: List<Arrow>, rs: BoardRect) {
+        if (g != gen) return
+        uiArrows = arrows; uiRect = rs; uiGen = g
+        val ov = overlay ?: return
+        val gap = if (sigOf(arrows) != uiSig) 700L else 1800L
+        val wait = uiAt + gap - SystemClock.uptimeMillis()
+        main.removeCallbacks(uiRun)
+        if (!ov.hasArrow || wait <= 0) applyUi() else main.postDelayed(uiRun, wait)
+    }
+
+    private fun applyUi() {
+        if (uiGen != gen) return
+        val r = uiRect ?: return
+        overlay?.setLines(uiArrows, r)
+        uiSig = sigOf(uiArrows)
+        uiAt = SystemClock.uptimeMillis()
+    }
 
     private fun say(msg: String, long: Boolean = false) {
         if (msg == lastMsg) return
