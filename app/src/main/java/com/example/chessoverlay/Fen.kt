@@ -1,6 +1,6 @@
 package com.example.chessoverlay
 
-/** Grade 8x8 em orientação FEN: [0] = rank 8 ... [7] = rank 1; coluna 0 = arquivo a. '.' = vazio. */
+/** Grade 8x8 em orientacao FEN: [0] = rank 8 ... [7] = rank 1; coluna 0 = arquivo a. '.' = vazio. */
 object Fen {
     fun placement(g: Array<CharArray>): String = g.joinToString("/") { row ->
         buildString {
@@ -15,9 +15,25 @@ object Fen {
         }
     }
 
+    /** Placement FEN -> grade 8x8 (linha 0 = rank 8). null se malformado. */
+    fun grid(placement: String): Array<CharArray>? {
+        val rows = placement.split('/')
+        if (rows.size != 8) return null
+        val g = Array(8) { CharArray(8) { '.' } }
+        for (r in 0..7) {
+            var c = 0
+            for (ch in rows[r]) {
+                if (ch in '1'..'8') c += ch - '0'
+                else { if (c > 7) return null; g[r][c] = ch; c++ }
+            }
+            if (c != 8) return null
+        }
+        return g
+    }
+
     const val START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
 
-    /** Direitos de roque: só podem ser perdidos durante a partida (nunca recuperados). */
+    /** Direitos de roque: so podem ser perdidos durante a partida (nunca recuperados). */
     class Rights {
         var wK = true; var wQ = true; var bK = true; var bQ = true
         fun reset() { wK = true; wQ = true; bK = true; bQ = true }
@@ -36,8 +52,8 @@ object Fen {
     }
 
     /**
-     * Casa de en passant: só se o último lance foi um avanço duplo de peão do ADVERSÁRIO de quem joga
-     * (senão "-"). [whiteToMove] = de quem é a vez agora.
+     * Casa de en passant: so se o ultimo lance foi um avanco duplo de peao do ADVERSARIO de quem joga
+     * (senao "-"). [whiteToMove] = de quem e a vez agora.
      */
     fun epSquare(prev: Array<CharArray>?, cur: Array<CharArray>, whiteToMove: Boolean): String {
         if (prev == null) return "-"
@@ -68,7 +84,7 @@ object Fen {
         return wk == 1 && bk == 1
     }
 
-    /** Verificações de sanidade: evita mandar posição impossível (leitura errada) para o motor. */
+    /** Verificacoes de sanidade: evita mandar posicao impossivel (leitura errada) para o motor. */
     fun sane(g: Array<CharArray>): Boolean {
         if (!kingsOk(g)) return false
         var w = 0; var b = 0; var wp = 0; var bp = 0
@@ -87,17 +103,15 @@ object Fen {
         return true
     }
 
-    /** O rei da cor [white] está em xeque? */
+    /** O rei da cor [white] esta em xeque? */
     fun inCheck(g: Array<CharArray>, white: Boolean): Boolean {
         val king = if (white) 'K' else 'k'
         var kr = -1; var kc = -1
         for (r in 0..7) for (c in 0..7) if (g[r][c] == king) { kr = r; kc = c }
         if (kr < 0) return false
 
-        // peças inimigas, na caixa certa (maiúsculas se o rei for preto)
         fun foe(ch: Char, t: Char): Boolean = ch == (if (white) t.lowercaseChar() else t.uppercaseChar())
 
-        // peões: peão preto ataca para baixo, peão branco ataca para cima
         val pr = if (white) kr - 1 else kr + 1
         if (pr in 0..7) {
             for (dc in intArrayOf(-1, 1)) {
@@ -105,7 +119,6 @@ object Fen {
                 if (c in 0..7 && foe(g[pr][c], 'P')) return true
             }
         }
-        // cavalos
         val kn = intArrayOf(-2, -1, -2, 1, -1, -2, -1, 2, 1, -2, 1, 2, 2, -1, 2, 1)
         var i = 0
         while (i < kn.size) {
@@ -113,7 +126,6 @@ object Fen {
             if (r in 0..7 && c in 0..7 && foe(g[r][c], 'N')) return true
             i += 2
         }
-        // rei adversário e peças de longo alcance
         for (dr in -1..1) for (dc in -1..1) {
             if (dr == 0 && dc == 0) continue
             val diagonal = dr != 0 && dc != 0
@@ -133,12 +145,6 @@ object Fen {
         return false
     }
 
-    /**
-     * De quem é a vez depois da mudança prev -> cur?
-     * - só um lado "ganhou" peças em casas novas => esse lado acabou de jogar, a vez é do outro;
-     * - os dois lados ganharam => foram 2 lances (você e o adversário), a vez é a mesma de antes;
-     * - null se não deu para saber.
-     */
     fun turnAfter(prev: Array<CharArray>?, cur: Array<CharArray>, prevWhiteToMove: Boolean?): Boolean? {
         if (prev == null) return null
         var wGain = false; var bGain = false
