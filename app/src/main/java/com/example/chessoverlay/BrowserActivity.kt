@@ -43,7 +43,6 @@ class BrowserActivity : Activity() {
     private lateinit var root: FrameLayout
     private var recoveryUrl: String? = null
     private var lastPageUrl: String? = null
-    private var review = false
     private var pageReady = false
     private var pageFailed = false
     @Volatile private var engineRequest = 0
@@ -225,13 +224,13 @@ class BrowserActivity : Activity() {
                 pageReady = false
                 pageFailed = false
                 invalidateReads()
-                updateRoute(url)
-                if (!review) status.text = "Carregando a página…"
+                rememberPage(url)
+                status.text = "Carregando a página…"
             }
 
             override fun onPageFinished(v: WebView, url: String) {
                 if (v !== web || destroyed || url != v.url || pageFailed || recoveryUrl != null) return
-                updateRoute(url)
+                rememberPage(url)
                 if (!canAnalyse(url)) return
                 val currentPage = page
                 main.removeCallbacks(poll)
@@ -245,9 +244,7 @@ class BrowserActivity : Activity() {
 
             override fun doUpdateVisitedHistory(v: WebView, url: String, isReload: Boolean) {
                 if (v !== web || destroyed || recoveryUrl != null) return
-                val wasReview = review
-                updateRoute(url)
-                if (wasReview && !review && canAnalyse(url) && !pageReady) onPageFinished(v, url)
+                rememberPage(url)
             }
 
             override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -271,9 +268,9 @@ class BrowserActivity : Activity() {
                 page++
                 pageReady = false
                 recoveryUrl = lastPageUrl ?: startUrl()
+                v.destroy()
                 web = WebView(this@BrowserActivity)
                 root.addView(web, 0, FrameLayout.LayoutParams(-1, -1))
-                v.destroy()
                 setupWeb()
                 invalidateReads()
                 releaseEngine()
@@ -304,23 +301,13 @@ class BrowserActivity : Activity() {
         resetBoard()
     }
 
-    private fun updateRoute(url: String) {
-        val uri = Uri.parse(url)
-        if (isChessCom(uri)) lastPageUrl = url
-        val nextReview = isChessCom(uri) && isReviewPath(uri.path)
-        if (nextReview == review) return
-        review = nextReview
-        pageReady = false
-        invalidateReads()
-        if (review) {
-            releaseEngine()
-            status.text = "Revisão do Chess.com"
-        }
+    private fun rememberPage(url: String) {
+        if (isChessCom(Uri.parse(url))) lastPageUrl = url
     }
 
     private fun canAnalyse(url: String?): Boolean {
         val uri = url?.let(Uri::parse) ?: return false
-        return isChessCom(uri) && !isReviewPath(uri.path) && recoveryUrl == null
+        return isChessCom(uri) && recoveryUrl == null && !pageFailed
     }
 
     private fun isChessCom(uri: Uri) =
