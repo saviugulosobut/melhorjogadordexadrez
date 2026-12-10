@@ -11,6 +11,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -42,6 +43,7 @@ class BrowserActivity : Activity() {
     private lateinit var toggle: Button
     private var open = false
     private var engine: UciEngine? = null
+    private val engineCommands = EngineCommandQueue()
     private lateinit var cfg: EngineConfig
 
     private data class Position(val revision: Int, val fen: String, val blackBottom: Boolean)
@@ -55,9 +57,10 @@ class BrowserActivity : Activity() {
     private var destroyed = false
     private var foreground = false
     private var readInFlight = false
+    private var interacting = false
     private var readGeneration = 0
     private var engineError: String? = null
-    private var gen = 0
+    @Volatile private var gen = 0
     private var show = true
     private var auto = false
     private var ourTurn = false
@@ -169,8 +172,22 @@ class BrowserActivity : Activity() {
         toggle.text = if (open) "▾" else "▴"
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun setupWeb() {
+        web.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    interacting = true
+                    main.removeCallbacks(poll)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    interacting = false
+                    main.removeCallbacks(poll)
+                    if (foreground) main.post(poll)
+                }
+            }
+            false
+        }
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -224,13 +241,13 @@ class BrowserActivity : Activity() {
 
     private fun readBoard() {
         val currentPage = page
-        if (destroyed || !foreground || readInFlight || web.url?.let { isChessCom(Uri.parse(it)) } != true) return
+        if (destroyed || !foreground || interacting || readInFlight || web.url?.let { isChessCom(Uri.parse(it)) } != true) return
         val generation = readGeneration
         readInFlight = true
         web.evaluateJavascript("$BOARD?.read()") { value ->
             if (generation != readGeneration) return@evaluateJavascript
             readInFlight = false
-            if (destroyed || !foreground || page != currentPage) return@evaluateJavascript
+            if (destroyed || !foreground || interacting || page != currentPage) return@evaluateJavascript
             val reading = runCatching { JSONObject(value ?: "") }.getOrNull()
             val fen = reading?.optString("fen").orEmpty()
             val revision = reading?.optInt("revision") ?: 0
@@ -284,9 +301,10 @@ class BrowserActivity : Activity() {
 
     private fun showEngineError(msg: String) {
         engineError = msg
-        engine?.let { e -> Thread { e.close() }.start() }
+        val oldEngine = engine
         engine = null
         clearAnalysis()
+        oldEngine?.let { e -> engineCommands.submit { e.close() } }
         status.text = msg
         open = true
         applyBarState()
@@ -299,11 +317,18 @@ class BrowserActivity : Activity() {
         analysed = position
         ourTurn = (position.fen.split(' ')[1] == "w") != position.blackBottom
         val g = ++gen
-        runCatching {
-            e.analyse(position.fen) { lines, stability, final ->
-                main.post { if (!destroyed) onLines(g, position, lines, stability, final) }
+        engineCommands.submit {
+            if (g != gen) return@submit
+            runCatching {
+                e.analyse(position.fen) { lines, stability, final ->
+                    main.post { if (!destroyed) onLines(g, position, lines, stability, final) }
+                }
+            }.onFailure { error ->
+                main.post {
+                    if (!destroyed && g == gen && engine === e) showEngineError("Motor: " + error.message)
+                }
             }
-        }.onFailure { showEngineError("Motor: " + it.message) }
+        }
     }
 
     private fun resetBoard() {
@@ -388,7 +413,10 @@ class BrowserActivity : Activity() {
         analysed = null
         lastPush = ""
         lastMoveSig = ""
-        runCatching { engine?.stop() }
+        val currentEngine = engine
+        if (currentEngine != null) {
+            engineCommands.submit { runCatching { currentEngine.stop() } }
+        }
         web.evaluateJavascript("$BOARD?.clear()", null)
     }
 
@@ -401,6 +429,7 @@ class BrowserActivity : Activity() {
 
     override fun onPause() {
         foreground = false
+        interacting = false
         readGeneration++
         readInFlight = false
         main.removeCallbacks(poll)
@@ -419,8 +448,9 @@ class BrowserActivity : Activity() {
         destroyed = true
         gen++
         main.removeCallbacks(poll)
-        engine?.let { e -> Thread { e.close() }.start() }
+        val oldEngine = engine
         engine = null
+        engineCommands.finish { oldEngine?.close() }
         web.destroy()
         super.onDestroy()
     }

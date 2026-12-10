@@ -248,7 +248,8 @@
   function paint() {
     if (!ctx) return;
     const w = window.innerWidth, h = window.innerHeight;
-    const dpr = window.devicePixelRatio || 1;
+    // Full-screen high-density canvases are expensive on mobile GPUs.
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
       cv.width = Math.round(w * dpr);
       cv.height = Math.round(h * dpr);

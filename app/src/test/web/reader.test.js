@@ -107,6 +107,17 @@
     const alpha = () => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
       .data.some((n, i) => i % 4 === 3 && n > 0);
     assert(alpha(), 'nenhuma seta desenhada');
+
+    const dpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+    try {
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 });
+      api.draw(current.revision, [{ f: 'e2', t: 'e4', r: 1, s: 'e2e4' }], 2);
+      assert(canvas.width === Math.round(innerWidth * 1.5), 'canvas usou resolução maior que o limite');
+      assert(alpha(), 'seta desapareceu após limitar a resolução');
+    } finally {
+      if (dpr) Object.defineProperty(window, 'devicePixelRatio', dpr);
+      else delete window.devicePixelRatio;
+    }
     fixture.replaceChildren();
     assert(api.read().status === 'waiting' && !alpha(), 'manteve seta do tabuleiro antigo');
   });
