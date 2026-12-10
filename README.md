@@ -114,7 +114,25 @@ na raiz do repositório e abra `http://localhost:4173/test/web/` no Chromium.
 2. Abra o chess.com numa partida NOVA (posição inicial) para calibrar (aparece "Calibrado!"). Só precisa fazer isso uma vez.
 3. As setas aparecem quando for a sua vez. Avaliação: + = vantagem para você, #N = mate em N. Para parar, toque na notificação.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:893ce288c4839588dc5aa8d97a974ad272496288f3068252e9c446965d64d701 -->
+
+## Reduzir travamentos
+
+A opção **Suavidade** fica ligada por padrão e limita o motor a até 2 threads e 64 MB de hash,
+reservando um núcleo quando possível. Os limites da tabela acima valem com a suavidade desligada.
+Com menos recursos, o motor pode alcançar menor profundidade no mesmo tempo.
+
+Altere a opção na tela inicial antes de abrir o navegador ou iniciar a sobreposição.
+O modo **Profundo** ainda pode pensar por até 60 segundos; com **Auto** ligado, ele espera
+o resultado final. Para respostas mais rápidas, escolha **Leve** ou **Equilibrado**.
+
 ## Limitações
+
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 - O motor exige CPU com `dotprod` (Cortex-A75/A55 ou mais novo). Se aparecer erro de CPU, troque `ARCH=armv8-dotprod` por `ARCH=armv8` no `build.yml` e a chave do cache.
 - A seta ainda some por ~0,1 s a cada ~0,7 s enquanto está na tela (para não entrar no print).
 - Se trocar de tema de peças/tabuleiro, use "Recalibrar".

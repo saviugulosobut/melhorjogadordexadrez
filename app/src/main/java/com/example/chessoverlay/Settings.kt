@@ -1,6 +1,8 @@
 package com.example.chessoverlay
 
 import android.content.Context
+import android.os.Build
+import android.os.PowerManager
 
 /** Parametros que o motor e a captura usam. Montados a partir do modo e do no de linhas escolhidos. */
 data class EngineConfig(
@@ -13,7 +15,13 @@ data class EngineConfig(
     val earlyStable: Int,
     val captureWidth: Int,
     val earlyStop: Boolean = true
-)
+) {
+    /** Limits CPU and hash memory while preserving the selected analysis time and lines. */
+    fun smooth(cores: Int): EngineConfig = copy(
+        threads = threads.coerceAtMost((cores - 1).coerceIn(1, 2)),
+        hashMb = hashMb.coerceAtMost(64)
+    )
+}
 
 object Settings {
     val MODES = arrayOf("Leve", "Equilibrado", "Maximo", "Profundo")
@@ -31,6 +39,22 @@ object Settings {
     fun mode(ctx: Context): Int = prefs(ctx).getInt("mode", 2).coerceIn(0, MODES.lastIndex)
     fun lines(ctx: Context): Int = prefs(ctx).getInt("lines", 1).coerceIn(1, 3)
 
+    fun smooth(ctx: Context): Boolean = prefs(ctx).getBoolean("smooth", true)
+    fun setSmooth(ctx: Context, enabled: Boolean) { prefs(ctx).edit().putBoolean("smooth", enabled).apply() }
+
+    /** Apply thermal limits when starting each analysis, in either app mode. */
+    fun threadsNow(ctx: Context, cfg: EngineConfig): Int {
+        if (Build.VERSION.SDK_INT < 29) return cfg.threads
+        return try {
+            val thermal = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus
+            when {
+                thermal >= PowerManager.THERMAL_STATUS_SEVERE -> 1
+                thermal >= PowerManager.THERMAL_STATUS_MODERATE -> cfg.threads.coerceAtMost(2)
+                else -> cfg.threads
+            }
+        } catch (_: Exception) { cfg.threads }
+    }
+
     fun panel(ctx: Context): Int = prefs(ctx).getInt("panel", 0).coerceIn(0, 2)
     fun nextPanel(ctx: Context) { prefs(ctx).edit().putInt("panel", (panel(ctx) + 1) % 3).apply() }
 
@@ -45,7 +69,7 @@ object Settings {
     fun build(ctx: Context): EngineConfig {
         val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
         val lines = lines(ctx)
-        return when (mode(ctx)) {
+        val config = when (mode(ctx)) {
             0 -> EngineConfig(
                 threads = 2.coerceAtMost(cores), hashMb = 32, multiPv = lines,
                 moveMs = 2500, minMs = 500, earlyDepth = 14, earlyStable = 3, captureWidth = 540
@@ -64,5 +88,6 @@ object Settings {
                 earlyStop = false
             )
         }
+        return if (smooth(ctx)) config.smooth(cores) else config
     }
 }

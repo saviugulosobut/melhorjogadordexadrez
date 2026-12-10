@@ -10,6 +10,7 @@
 
   let cv = null, ctx = null, arrows = [], panel = 0, rect = null, orient = false;
   let candidates = [], nextScan = 0, active = null, previous = null, current = null, revision = 0;
+  let pieceCache = null;
 
   function across(root, selector) {
     const hits = [...root.querySelectorAll(selector)];
@@ -99,6 +100,31 @@
   }
 
   function readPieces(el) {
+    if (!pieceCache || pieceCache.el !== el || pieceCache.shadow !== el.shadowRoot) {
+      if (pieceCache) pieceCache.observer.disconnect();
+      const cache = { el, shadow: el.shadowRoot, dirty: true, checkedAt: 0, pieces: null };
+      cache.observer = new MutationObserver(() => { cache.dirty = true; });
+      const attributes = { attributes: true, attributeFilter: ['class', 'style', 'hidden'] };
+      const subtree = { ...attributes, childList: true, subtree: true };
+      cache.observer.observe(el, subtree);
+      if (cache.shadow) cache.observer.observe(cache.shadow, subtree);
+      // Piece visibility can also change when a surrounding container changes.
+      for (let p = parent(el); p && p.nodeType === 1; p = parent(p)) {
+        cache.observer.observe(p, attributes);
+      }
+      pieceCache = cache;
+    }
+    const cache = pieceCache;
+    if (cache.observer.takeRecords().length) cache.dirty = true;
+    const now = performance.now();
+    if (!cache.dirty && now - cache.checkedAt < 1000) return cache.pieces;
+    cache.dirty = false;
+    cache.checkedAt = now;
+    cache.pieces = scanPieces(el);
+    return cache.pieces;
+  }
+
+  function scanPieces(el) {
     const grid = Array(64).fill('.');
     const list = [...el.querySelectorAll('.piece'), ...(el.shadowRoot?.querySelectorAll('.piece') || [])];
     if (!list.length) return null;
@@ -293,6 +319,10 @@
       if (pos.fen) break;
     }
     active = selected?.el || null;
+    if (!active && pieceCache) {
+      pieceCache.observer.disconnect();
+      pieceCache = null;
+    }
     rect = selected?.area || null;
     orient = black;
     if (oldBoard !== active) previous = null;
@@ -354,5 +384,5 @@
       }, 90);
     }
   };
-  window.addEventListener('resize', () => { read(); paint(); });
+  window.addEventListener('resize', () => { if (pieceCache) pieceCache.dirty = true; read(); paint(); });
 })();

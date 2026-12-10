@@ -53,12 +53,16 @@ class BrowserActivity : Activity() {
     private var analysed: Position? = null
     private var played: Position? = null
     private var destroyed = false
+    private var foreground = false
+    private var readInFlight = false
+    private var readGeneration = 0
     private var engineError: String? = null
     private var gen = 0
     private var show = true
     private var auto = false
     private var ourTurn = false
     private var lastPush = ""
+    private var lastMoveSig = ""
     private var lastPushAt = 0L
     private val rnd = Random()
 
@@ -183,6 +187,8 @@ class BrowserActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun onPageStarted(v: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 page++
+                readGeneration++
+                readInFlight = false
                 main.removeCallbacks(poll)
                 resetBoard()
                 status.text = "Carregando a página…"
@@ -195,7 +201,7 @@ class BrowserActivity : Activity() {
                 v.evaluateJavascript(boardScript) {
                     if (destroyed || currentPage != page) return@evaluateJavascript
                     v.evaluateJavascript("$BOARD?.setPanel(${Settings.panel(this@BrowserActivity)})", null)
-                    main.post(poll)
+                    if (foreground) main.post(poll)
                 }
             }
 
@@ -218,9 +224,13 @@ class BrowserActivity : Activity() {
 
     private fun readBoard() {
         val currentPage = page
-        if (destroyed || web.url?.let { isChessCom(Uri.parse(it)) } != true) return
+        if (destroyed || !foreground || readInFlight || web.url?.let { isChessCom(Uri.parse(it)) } != true) return
+        val generation = readGeneration
+        readInFlight = true
         web.evaluateJavascript("$BOARD?.read()") { value ->
-            if (destroyed || page != currentPage) return@evaluateJavascript
+            if (generation != readGeneration) return@evaluateJavascript
+            readInFlight = false
+            if (destroyed || !foreground || page != currentPage) return@evaluateJavascript
             val reading = runCatching { JSONObject(value ?: "") }.getOrNull()
             val fen = reading?.optString("fen").orEmpty()
             val revision = reading?.optInt("revision") ?: 0
@@ -248,14 +258,15 @@ class BrowserActivity : Activity() {
                     status.text = "Aguardando uma posição válida…"
                 }
             }
-            main.postDelayed(poll, 180)
+            if (stable != null && position == stable) analyseStable()
+            main.postDelayed(poll, 220)
         }
     }
 
     private fun startEngine() {
         Thread {
             try {
-                val e = UciEngine(this, cfg, { cfg.threads }) { msg ->
+                val e = UciEngine(this, cfg, { Settings.threadsNow(this, cfg) }) { msg ->
                     main.post { if (!destroyed) showEngineError(msg) }
                 }
                 main.post {
@@ -284,7 +295,7 @@ class BrowserActivity : Activity() {
     private fun analyseStable() {
         val position = stable ?: return
         val e = engine ?: return
-        if (!show || position == analysed) return
+        if (!foreground || !show || position == analysed) return
         analysed = position
         ourTurn = (position.fen.split(' ')[1] == "w") != position.blackBottom
         val g = ++gen
@@ -347,8 +358,10 @@ class BrowserActivity : Activity() {
 
         val sig = arr.toString()
         val now = SystemClock.uptimeMillis()
-        if (sig != lastPush || now - lastPushAt >= 1200) {
+        val moveSig = ok.joinToString("|") { "${it.rank}:${it.move}" }
+        if (moveSig != lastMoveSig || (sig != lastPush && (final || now - lastPushAt >= 1200))) {
             lastPush = sig
+            lastMoveSig = moveSig
             lastPushAt = now
             web.evaluateJavascript("$BOARD?.draw(${position.revision},$sig,${Settings.panel(this)})", null)
         }
@@ -361,8 +374,10 @@ class BrowserActivity : Activity() {
         played = position
         val delay = Settings.autoDelay(this) + rnd.nextInt(400)
         val currentPage = page
+        val currentGeneration = gen
         main.postDelayed({
-            if (auto && show && currentPage == page && stable == position) {
+            if (foreground && auto && show && currentPage == page &&
+                currentGeneration == gen && stable == position) {
                 web.evaluateJavascript("$BOARD?.play(${position.revision},${JSONObject.quote(move)})", null)
             }
         }, delay.toLong())
@@ -372,13 +387,27 @@ class BrowserActivity : Activity() {
         gen++
         analysed = null
         lastPush = ""
+        lastMoveSig = ""
         runCatching { engine?.stop() }
         web.evaluateJavascript("$BOARD?.clear()", null)
     }
 
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        main.removeCallbacks(poll)
+        main.post(poll)
+    }
+
     override fun onPause() {
-        super.onPause()
+        foreground = false
+        readGeneration++
+        readInFlight = false
+        main.removeCallbacks(poll)
+        clearAnalysis()
+        played = null
         CookieManager.getInstance().flush()
+        super.onPause()
     }
 
     @Deprecated("Deprecated in Java")

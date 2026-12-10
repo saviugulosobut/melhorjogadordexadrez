@@ -20,6 +20,7 @@ class MainActivity : Activity() {
     private lateinit var modeBtn: Button
     private lateinit var linesBtn: Button
     private lateinit var panelBtn: Button
+    private lateinit var smoothBtn: Button
     private lateinit var modeInfo: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +59,7 @@ class MainActivity : Activity() {
             startActivity(Intent(this, BrowserActivity::class.java))
         }
 
+        smoothBtn = btn("") { Settings.setSmooth(this, !Settings.smooth(this)); refresh() }
         modeBtn = btn("") { Settings.nextMode(this); refresh() }
         modeInfo = TextView(this).apply { textSize = 13f }
         root.addView(modeInfo)
@@ -85,6 +87,7 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         val m = Settings.mode(this)
+        smoothBtn.text = "Suavidade: " + if (Settings.smooth(this)) "ligada" else "desligada"
         modeBtn.text = "Modo: " + Settings.MODES[m]
         modeInfo.text = Settings.MODES[m] + ": " + Settings.MODE_INFO[m] + ". Vale na proxima vez que tocar em Iniciar."
         linesBtn.text = "Setas (melhores lances): " + Settings.lines(this)

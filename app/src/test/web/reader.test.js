@@ -56,6 +56,25 @@
     assert(api.read().revision === state.revision, 'leitura repetida mudou a revisão');
   });
 
+  test('Reaproveita casas estáveis e percebe mudanças imediatamente', () => {
+    const el = fixture.firstChild;
+    api.read();
+    const style = window.getComputedStyle;
+    let calls = 0;
+    window.getComputedStyle = (...args) => { calls++; return style(...args); };
+    try {
+      for (let i = 0; i < 10; i++) assert(api.read().fen === initialFen, 'posição mudou');
+      assert(calls <= 12, 'leu o estilo das peças repetidamente: ' + calls);
+    } finally {
+      window.getComputedStyle = style;
+    }
+    const king = el.querySelector('.wk');
+    king.style.display = 'none';
+    assert(!api.read().fen, 'rei oculto permaneceu no cache');
+    king.style.display = '';
+    assert(api.read().fen === initialFen, 'rei reaparecido não foi lido');
+  });
+
   test('Reconhece e2–e4 na leitura das peças e troca a vez', () => {
     const el = fixture.firstChild;
     pieces(el, e4);

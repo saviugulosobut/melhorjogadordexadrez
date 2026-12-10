@@ -18,7 +18,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.PowerManager
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Gravity
@@ -119,7 +118,7 @@ class CaptureService : Service() {
     private fun startEngine() {
         Thread {
             try {
-                val e = UciEngine(this, cfg, { threadsNow() }, { m -> onEngineDead(m) })
+                val e = UciEngine(this, cfg, { Settings.threadsNow(this, cfg) }, { m -> onEngineDead(m) })
                 if (!running) { e.close(); return@Thread }
                 engine = e
                 reanalyse = true
@@ -210,20 +209,6 @@ class CaptureService : Service() {
                 (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification())
             } catch (_: Exception) {}
         }
-    }
-
-    /** Menos threads quando o celular esquenta, para não travar o jogo. */
-    private fun threadsNow(): Int {
-        var t = cfg.threads
-        if (Build.VERSION.SDK_INT >= 29) {
-            try {
-                val pm = getSystemService(POWER_SERVICE) as PowerManager
-                val s = pm.currentThermalStatus
-                if (s >= PowerManager.THERMAL_STATUS_SEVERE) t = 1
-                else if (s >= PowerManager.THERMAL_STATUS_MODERATE) t = min(t, 2)
-            } catch (_: Exception) {}
-        }
-        return t
     }
 
     private fun setupOverlay() {
