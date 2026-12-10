@@ -14,6 +14,8 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -38,6 +40,14 @@ class BrowserActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var web: WebView
+    private lateinit var root: FrameLayout
+    private var recoveryUrl: String? = null
+    private var lastPageUrl: String? = null
+    private var review = false
+    private var pageReady = false
+    private var pageFailed = false
+    @Volatile private var engineRequest = 0
+    private var engineStarting = false
     private lateinit var status: TextView
     private lateinit var body: LinearLayout
     private lateinit var toggle: Button
@@ -76,7 +86,7 @@ class BrowserActivity : Activity() {
         cfg = Settings.build(this)
         auto = Settings.auto(this)
 
-        val root = FrameLayout(this)
+        root = FrameLayout(this)
         web = WebView(this)
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
 
@@ -145,7 +155,14 @@ class BrowserActivity : Activity() {
                 "$BOARD?.setPanel(${Settings.panel(this)})", null
             )
         }
-        act("Recarregar") { web.reload() }
+        act("Recarregar") {
+            val url = recoveryUrl
+            if (url == null) web.reload()
+            else {
+                recoveryUrl = null
+                web.loadUrl(url)
+            }
+        }
         body.addView(row)
         val blp = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
         val mb = dp(8)
@@ -157,7 +174,7 @@ class BrowserActivity : Activity() {
         applyBarState()
 
         setupWeb()
-        startEngine()
+        web.loadUrl(startUrl())
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -203,23 +220,68 @@ class BrowserActivity : Activity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         web.webViewClient = object : WebViewClient() {
             override fun onPageStarted(v: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                if (v !== web || destroyed) return
                 page++
-                readGeneration++
-                readInFlight = false
-                main.removeCallbacks(poll)
-                resetBoard()
-                status.text = "Carregando a página…"
+                pageReady = false
+                pageFailed = false
+                invalidateReads()
+                updateRoute(url)
+                if (!review) status.text = "Carregando a página…"
             }
 
             override fun onPageFinished(v: WebView, url: String) {
-                if (url != v.url || !isChessCom(Uri.parse(url))) return
+                if (v !== web || destroyed || url != v.url || pageFailed || recoveryUrl != null) return
+                updateRoute(url)
+                if (!canAnalyse(url)) return
                 val currentPage = page
                 main.removeCallbacks(poll)
                 v.evaluateJavascript(boardScript) {
-                    if (destroyed || currentPage != page) return@evaluateJavascript
+                    if (destroyed || v !== web || currentPage != page || !canAnalyse(v.url)) return@evaluateJavascript
+                    pageReady = true
                     v.evaluateJavascript("$BOARD?.setPanel(${Settings.panel(this@BrowserActivity)})", null)
                     if (foreground) main.post(poll)
                 }
+            }
+
+            override fun doUpdateVisitedHistory(v: WebView, url: String, isReload: Boolean) {
+                if (v !== web || destroyed || recoveryUrl != null) return
+                val wasReview = review
+                updateRoute(url)
+                if (wasReview && !review && canAnalyse(url) && !pageReady) onPageFinished(v, url)
+            }
+
+            override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (v !== web || destroyed || !request.isForMainFrame) return
+                pageReady = false
+                pageFailed = true
+                invalidateReads()
+                releaseEngine()
+                status.text = "Não foi possível carregar a página. Toque em Recarregar."
+                open = true
+                applyBarState()
+            }
+
+            override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                // The old WebView cannot be used again, including for JS or reload.
+                (v.parent as? ViewGroup)?.removeView(v)
+                if (v !== web || destroyed) {
+                    v.destroy()
+                    return true
+                }
+                page++
+                pageReady = false
+                recoveryUrl = lastPageUrl ?: startUrl()
+                web = WebView(this@BrowserActivity)
+                root.addView(web, 0, FrameLayout.LayoutParams(-1, -1))
+                v.destroy()
+                setupWeb()
+                invalidateReads()
+                releaseEngine()
+                interacting = false
+                status.text = "O navegador foi interrompido. Toque em Recarregar para voltar à mesma página."
+                open = true
+                applyBarState()
+                return true
             }
 
             override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest): Boolean {
@@ -231,7 +293,34 @@ class BrowserActivity : Activity() {
                 return true
             }
         }
-        web.loadUrl(if (intent.getBooleanExtra(EXTRA_OPEN_BOTS, false)) BOTS else HOME)
+    }
+
+    private fun startUrl() = if (intent.getBooleanExtra(EXTRA_OPEN_BOTS, false)) BOTS else HOME
+
+    private fun invalidateReads() {
+        readGeneration++
+        readInFlight = false
+        main.removeCallbacks(poll)
+        resetBoard()
+    }
+
+    private fun updateRoute(url: String) {
+        val uri = Uri.parse(url)
+        if (isChessCom(uri)) lastPageUrl = url
+        val nextReview = isChessCom(uri) && isReviewPath(uri.path)
+        if (nextReview == review) return
+        review = nextReview
+        pageReady = false
+        invalidateReads()
+        if (review) {
+            releaseEngine()
+            status.text = "Revisão do Chess.com"
+        }
+    }
+
+    private fun canAnalyse(url: String?): Boolean {
+        val uri = url?.let(Uri::parse) ?: return false
+        return isChessCom(uri) && !isReviewPath(uri.path) && recoveryUrl == null
     }
 
     private fun isChessCom(uri: Uri) =
@@ -241,13 +330,13 @@ class BrowserActivity : Activity() {
 
     private fun readBoard() {
         val currentPage = page
-        if (destroyed || !foreground || interacting || readInFlight || web.url?.let { isChessCom(Uri.parse(it)) } != true) return
+        if (destroyed || !foreground || interacting || readInFlight || !pageReady || !canAnalyse(web.url)) return
         val generation = readGeneration
         readInFlight = true
         web.evaluateJavascript("$BOARD?.read()") { value ->
             if (generation != readGeneration) return@evaluateJavascript
             readInFlight = false
-            if (destroyed || !foreground || interacting || page != currentPage) return@evaluateJavascript
+            if (destroyed || !foreground || interacting || page != currentPage || !canAnalyse(web.url)) return@evaluateJavascript
             val reading = runCatching { JSONObject(value ?: "") }.getOrNull()
             val fen = reading?.optString("fen").orEmpty()
             val revision = reading?.optInt("revision") ?: 0
@@ -280,26 +369,41 @@ class BrowserActivity : Activity() {
         }
     }
 
+    private fun releaseEngine() {
+        engineRequest++
+        engineStarting = false
+        engineError = null
+        val old = engine
+        engine = null
+        old?.let { engineCommands.submit { it.close() } }
+    }
+
     private fun startEngine() {
-        Thread {
+        engineStarting = true
+        val request = ++engineRequest
+        engineCommands.submit {
+            if (request != engineRequest) return@submit
             try {
                 val e = UciEngine(this, cfg, { Settings.threadsNow(this, cfg) }) { msg ->
-                    main.post { if (!destroyed) showEngineError(msg) }
+                    main.post { if (!destroyed && request == engineRequest) showEngineError(msg) }
                 }
                 main.post {
-                    if (destroyed) Thread { e.close() }.start()
-                    else if (engineError == null) {
+                    if (!destroyed && request == engineRequest && engineError == null) {
+                        engineStarting = false
                         engine = e
                         analyseStable()
                     } else Thread { e.close() }.start()
                 }
             } catch (ex: Exception) {
-                main.post { if (!destroyed) showEngineError("Motor: " + ex.message) }
+                main.post {
+                    if (!destroyed && request == engineRequest) showEngineError("Motor: " + ex.message)
+                }
             }
-        }.start()
+        }
     }
 
     private fun showEngineError(msg: String) {
+        engineStarting = false
         engineError = msg
         val oldEngine = engine
         engine = null
@@ -312,8 +416,12 @@ class BrowserActivity : Activity() {
 
     private fun analyseStable() {
         val position = stable ?: return
-        val e = engine ?: return
-        if (!foreground || !show || position == analysed) return
+        if (!foreground || !show || !pageReady || !canAnalyse(web.url) || position == analysed) return
+        val e = engine
+        if (e == null) {
+            if (!engineStarting && engineError == null) startEngine()
+            return
+        }
         analysed = position
         ourTurn = (position.fen.split(' ')[1] == "w") != position.blackBottom
         val g = ++gen
@@ -402,7 +510,7 @@ class BrowserActivity : Activity() {
         val currentGeneration = gen
         main.postDelayed({
             if (foreground && auto && show && currentPage == page &&
-                currentGeneration == gen && stable == position) {
+                currentGeneration == gen && stable == position && canAnalyse(web.url)) {
                 web.evaluateJavascript("$BOARD?.play(${position.revision},${JSONObject.quote(move)})", null)
             }
         }, delay.toLong())
@@ -446,6 +554,7 @@ class BrowserActivity : Activity() {
 
     override fun onDestroy() {
         destroyed = true
+        engineRequest++
         gen++
         main.removeCallbacks(poll)
         val oldEngine = engine
