@@ -1,4 +1,3 @@
-
 package com.example.chessoverlay
 
 import android.annotation.SuppressLint
