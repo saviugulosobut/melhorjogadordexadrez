@@ -3,6 +3,7 @@ package com.example.chessoverlay
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -383,8 +384,7 @@ class BrowserActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var web: WebView
     private lateinit var status: TextView
-    private lateinit var bar: LinearLayout
-    private lateinit var head: LinearLayout
+    private lateinit var bar: FrameLayout
     private lateinit var body: LinearLayout
     private lateinit var toggle: Button
     private var open = false
@@ -418,25 +418,30 @@ class BrowserActivity : Activity() {
         web = WebView(this)
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
 
-        bar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bar = FrameLayout(this)
 
-        head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-        }
         toggle = Button(this).apply {
             text = "▴"
             textSize = 14f
             isAllCaps = false
             minWidth = 0
             minHeight = 0
-            setPadding(dp(12), dp(2), dp(12), dp(2))
+            background = chipBg(0xCC101010.toInt())
+            setTextColor(0xFFE0E0E0.toInt())
+            setPadding(dp(14), dp(4), dp(14), dp(4))
             setOnClickListener { open = !open; applyBarState() }
         }
-        head.addView(toggle, LinearLayout.LayoutParams(-2, -2))
-        bar.addView(head, LinearLayout.LayoutParams(-2, -2))
+        val tlp = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END)
+        val mt = dp(10)
+        tlp.setMargins(mt, mt, mt, mt)
+        bar.addView(toggle, tlp)
 
-        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            background = chipBg(0xCC101010.toInt())
+            setPadding(dp(10), dp(2), dp(10), dp(8))
+        }
         status = TextView(this).apply {
             textSize = 11f
             setTextColor(0xFFB0B0B0.toInt())
@@ -478,9 +483,12 @@ class BrowserActivity : Activity() {
         }
         act("Recarregar") { web.reload() }
         body.addView(row)
-        bar.addView(body)
+        val blp = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
+        val mb = dp(8)
+        blp.setMargins(mb, mb, mb, dp(48))
+        bar.addView(body, blp)
 
-        root.addView(bar)
+        root.addView(bar, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         applyBarState()
 
@@ -490,28 +498,14 @@ class BrowserActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    private fun chipBg(color: Int) = GradientDrawable().apply {
+        cornerRadius = dp(10).toFloat()
+        setColor(color)
+    }
+
     private fun applyBarState() {
         body.visibility = if (open) LinearLayout.VISIBLE else LinearLayout.GONE
         toggle.text = if (open) "▾" else "▴"
-        val lp = bar.layoutParams as FrameLayout.LayoutParams
-        if (open) {
-            lp.width = ViewGroup.LayoutParams.MATCH_PARENT
-            lp.gravity = Gravity.BOTTOM
-            lp.setMargins(0, 0, 0, 0)
-            bar.setBackgroundColor(0xCC101010.toInt())
-            bar.setPadding(dp(10), dp(2), dp(10), dp(10))
-            head.layoutParams = LinearLayout.LayoutParams(-1, -2)
-        } else {
-            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT
-            lp.gravity = Gravity.BOTTOM or Gravity.END
-            val m = dp(10)
-            lp.setMargins(m, m, m, m)
-            bar.setBackgroundColor(0x99101010.toInt())
-            bar.setPadding(dp(2), 0, dp(2), 0)
-            head.layoutParams = LinearLayout.LayoutParams(-2, -2)
-        }
-        bar.layoutParams = lp
-        bar.requestLayout()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -588,120 +582,4 @@ class BrowserActivity : Activity() {
     private fun analyseNow(placement: String, turn: Int, flipped: Boolean) {
         val grid = Fen.grid(placement) ?: return
         if (!Fen.sane(grid)) { if (++insane >= 3) clearArrows(); return }
-        insane = 0
-        stable = placement
-
-        val prev = prevGrid
-        prevGrid = grid
-        if (placement == Fen.START) { rights.reset(); moves = 0 } else moves++
-        rights.update(grid)
-
-        val ourWhite = !flipped
-        var white = when {
-            placement == Fen.START -> true
-            turn == 1 -> !flipped
-            turn == 0 -> flipped
-            else -> Fen.turnAfter(prev, grid, turnWhite) ?: ourWhite
-        }
-        if (Fen.inCheck(grid, !white)) white = !white
-        turnWhite = white
-
-        if (placement == analysedKey) return
-        analysedKey = placement
-        val fen = Fen.build(grid, white, rights, Fen.epSquare(prev, grid, white), moves / 2 + 1)
-        val ourTurn = white == ourWhite
-        val g = ++gen
-        engine?.analyse(fen) { lines, stab -> onLines(g, lines, stab, ourTurn) }
-    }
-
-    private fun onLines(g: Int, lines: List<PvLine>, stab: Int, ourTurn: Boolean) {
-        if (g != gen || !show) return
-        val ok = lines.filter { MOVE.matches(it.move) }
-        if (ok.isEmpty()) return
-        val best = ok.first()
-
-        val arr = JSONArray()
-        if (ourTurn) {
-            for (l in ok) {
-                val conf = if (l.depth >= 20 && stab >= 4) "alta" else if (stab >= 2) "media" else "baixa"
-                val next = l.pv.drop(1).take(2).joinToString(" ")
-                val label = l.rank.toString() + ". " + l.move + "  " + l.scoreText + "  " +
-                    l.winPct + "%  d" + l.depth +
-                    (if (next.isEmpty()) "" else "  " + next) +
-                    (if (l.rank == 1) "  [conf. " + conf + "]" else "")
-                arr.put(JSONObject().apply {
-                    put("f", l.move.substring(0, 2))
-                    put("t", l.move.substring(2, 4))
-                    put("r", l.rank)
-                    put("s", label)
-                })
-            }
-            val reply = best.pv.getOrNull(1)
-            if (reply != null && MOVE.matches(reply)) {
-                val then = best.pv.getOrNull(2)
-                arr.put(JSONObject().apply {
-                    put("f", reply.substring(0, 2))
-                    put("t", reply.substring(2, 4))
-                    put("r", 4)
-                    put("s", "Preve: " + reply + (if (then != null) "  (depois " + then + ")" else ""))
-                })
-            }
-        } else {
-            val then = best.pv.getOrNull(1)
-            arr.put(JSONObject().apply {
-                put("f", best.move.substring(0, 2))
-                put("t", best.move.substring(2, 4))
-                put("r", 4)
-                put("s", "Preve: " + best.move + (if (then != null) "  (entao " + then + ")" else ""))
-            })
-        }
-
-        val sig = arr.toString()
-        val now = SystemClock.uptimeMillis()
-        if (sig == lastPush && now - lastPushAt < 1200) return
-        lastPush = sig
-        lastPushAt = now
-        web.evaluateJavascript("window.__cheat && window.__cheat.draw(" + JSONObject.quote(sig) + ")", null)
-
-        if (auto && ourTurn && best.depth >= 14 && stab >= 2) maybePlay(best.move)
-    }
-
-    private fun maybePlay(move: String) {
-        val key = stable ?: return
-        if (playedKey == key) return
-        playedKey = key
-        val delay = Settings.autoDelay(this) + rnd.nextInt(400)
-        val from = move.substring(0, 2)
-        val to = move.substring(2, 4)
-        main.postDelayed({
-            if (auto && show) web.evaluateJavascript(
-                "window.__cheat && window.__cheat.play('" + from + "','" + to + "')", null
-            )
-        }, delay.toLong())
-    }
-
-    private fun clearArrows() {
-        gen++
-        web.evaluateJavascript("window.__cheat && window.__cheat.clear()", null)
-    }
-
-    override fun onPause() {
-        super.onPause()
-        CookieManager.getInstance().flush()
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (web.canGoBack()) web.goBack() else super.onBackPressed()
-    }
-
-    override fun onDestroy() {
-        gen++
-        main.removeCallbacksAndMessages(null)
-        engine?.let { e -> Thread { e.close() }.start() }
-        engine = null
-        web.removeJavascriptInterface("Native")
-        web.destroy()
-        super.onDestroy()
-    }
-}
+        insane
