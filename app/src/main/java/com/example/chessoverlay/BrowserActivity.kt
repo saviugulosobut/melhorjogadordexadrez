@@ -289,8 +289,8 @@ class BrowserActivity : Activity() {
         ourTurn = (position.fen.split(' ')[1] == "w") != position.blackBottom
         val g = ++gen
         runCatching {
-            e.analyse(position.fen) { lines, stability ->
-                main.post { if (!destroyed) onLines(g, position, lines, stability) }
+            e.analyse(position.fen) { lines, stability, final ->
+                main.post { if (!destroyed) onLines(g, position, lines, stability, final) }
             }
         }.onFailure { showEngineError("Motor: " + it.message) }
     }
@@ -303,7 +303,7 @@ class BrowserActivity : Activity() {
         clearAnalysis()
     }
 
-    private fun onLines(g: Int, position: Position, lines: List<PvLine>, stab: Int) {
+    private fun onLines(g: Int, position: Position, lines: List<PvLine>, stab: Int, final: Boolean) {
         if (g != gen || !show) return
         val ok = lines.filter { MOVE.matches(it.move) }
         if (ok.isEmpty()) return
@@ -347,12 +347,13 @@ class BrowserActivity : Activity() {
 
         val sig = arr.toString()
         val now = SystemClock.uptimeMillis()
-        if (sig == lastPush && now - lastPushAt < 1200) return
-        lastPush = sig
-        lastPushAt = now
-        web.evaluateJavascript("$BOARD?.draw(${position.revision},$sig,${Settings.panel(this)})", null)
+        if (sig != lastPush || now - lastPushAt >= 1200) {
+            lastPush = sig
+            lastPushAt = now
+            web.evaluateJavascript("$BOARD?.draw(${position.revision},$sig,${Settings.panel(this)})", null)
+        }
 
-        if (auto && ourTurn && best.depth >= 14 && stab >= 2) maybePlay(position, best.move)
+        if (final && auto && ourTurn && best.rank == 1) maybePlay(position, best.move)
     }
 
     private fun maybePlay(position: Position, move: String) {

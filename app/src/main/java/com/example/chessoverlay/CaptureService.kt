@@ -426,7 +426,7 @@ class CaptureService : Service() {
 
         // Análise contínua. Na SUA vez: setas dos melhores lances + previsão da resposta do adversário.
         // Na vez DELE: previsão do lance que ele deve jogar (e o motor já "esquenta" o hash para a sua resposta).
-        eng.analyse(fen) { lines, stab ->
+        eng.analyse(fen) { lines, stab, _ ->
             if (myGen != gen) return@analyse
             val ok = lines.filter { MOVE.matches(it.move) }
             if (ok.isEmpty()) return@analyse

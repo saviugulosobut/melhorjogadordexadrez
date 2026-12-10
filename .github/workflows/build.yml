@@ -50,8 +50,8 @@ jobs:
         with:
           gradle-version: 8.7
 
-      - name: Compilar APK (release)
-        run: gradle assembleRelease --no-daemon
+      - name: Testar e compilar APK (release)
+        run: gradle testReleaseUnitTest assembleRelease --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:

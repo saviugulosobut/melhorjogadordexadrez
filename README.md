@@ -9,7 +9,27 @@ Use apenas em partidas contra bots, treino ou análise.
 2. Aba **Actions** > *Build APK*. A 1ª vez leva ~10 min (compila o Stockfish); as próximas ~2 min (cache).
 3. Baixe o artefato **MelhorJogadorDeXadrez-v5-apk**, extraia o `app-release.apk` e instale.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:8085d44ae44b4f2ee7e67f5d056f99c19f4bab10cec286f514d474ef3f44a893 -->
+
+## Análise mais profunda
+
+Na tela inicial, selecione **Profundo** antes de abrir o navegador ou iniciar a sobreposição.
+O Stockfish analisa cada posição por até 60 segundos, mantendo as sugestões atualizadas enquanto
+pensa. Use **1 seta** para concentrar a busca na melhor linha. O modo consome mais bateria,
+pode aquecer o aparelho e exige tempo suficiente no relógio da partida.
+
+No navegador, **Auto** espera o resultado final da busca antes de jogar. Em modos mais rápidos,
+a busca ainda pode terminar antes quando a sugestão se estabiliza. Observe o relógio: o app não
+ajusta automaticamente o tempo de busca ao tempo restante. A força varia com a posição, o aparelho
+e o tempo disponível; nenhuma configuração garante vitória.
+
 ## Novidades da v5
+
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 - **Casas pintadas**: a casa de origem e a de destino do melhor lance ficam coloridas, além da seta.
 - **Painel de texto à escolha** (botão no app): Completo, Compacto (só o melhor lance + previsão) ou Sem painel (só setas).
 - **Pausar / Retomar** direto na notificação: esconde tudo e o motor descansa, sem precisar parar o app.
@@ -52,11 +72,18 @@ Use apenas em partidas contra bots, treino ou análise.
 - A calibração fica salva: depois de calibrar uma vez, funciona também no meio de uma partida.
 
 ## Modos (botão no app; vale ao tocar em Iniciar)
-| Modo | Threads (8 núcleos) | Hash | Tempo máx. | Captura |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:5ffee7484e2b82c4e9a912ed8b50019d01f3cd93eac498e7251b3418e718dd4c -->
+
+| Modo | Threads (8 núcleos) | Hash | Tempo de busca | Captura |
 |---|---|---|---|---|
-| Leve | 2 | 32 MB | 2,5 s | 540 px |
-| Equilibrado | 4 | 64 MB | 5 s | 720 px |
-| Máximo (padrão, p/ vencer bots) | 6 | 192 MB | 10 s (até 20 s se o lance ainda estiver mudando) | 1080 px |
+| Leve | 2 | 32 MB | até 5 s, com parada antecipada | 540 px |
+| Equilibrado | 4 | 64 MB | até 10 s, com parada antecipada | 720 px |
+| Máximo (padrão) | 5 | 128 MB | até 20 s, com parada antecipada | 1080 px |
+| Profundo | 5 | 128 MB | até 60 s | 1080 px |
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Também dá para escolher 1, 2 ou 3 setas. Com 1 seta o motor foca todo o esforço no melhor lance.
 

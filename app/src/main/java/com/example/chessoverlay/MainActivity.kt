@@ -35,8 +35,10 @@ class MainActivity : Activity() {
                 "DOIS MODOS:\n\n" +
                 "A) NAVEGADOR DO APP (recomendado, online e bots)\n" +
                 "O app lê os dados do tabuleiro na página, sem captura de tela nem calibração.\n" +
-                "1. Toque em Treinar contra bots e escolha um bot.\n" +
-                "2. Toque na seta do menu para ver o estado da leitura ou recarregar a página.\n\n" +
+                "1. Escolha o modo e o numero de setas antes de abrir o navegador.\n" +
+                "2. Toque em Treinar contra bots e escolha um bot.\n" +
+                "3. Toque na seta do menu para ver o estado da leitura ou recarregar a página.\n" +
+                "O modo Profundo pode levar ate 60 segundos por posicao.\n\n" +
                 "B) SOBREPOSICAO (modo antigo, so para bots/analise)\n" +
                 "1. Escolha o modo e o no de setas abaixo.\n" +
                 "2. Toque em Iniciar e conceda as permissoes.\n" +

@@ -40,19 +40,45 @@ data class PvLine(
  * A análise é contínua (streaming): os resultados chegam a cada profundidade, o primeiro em
  * poucos milissegundos, e a busca para sozinha quando o melhor lance se estabiliza.
  */
-class UciEngine(
-    ctx: Context,
+class UciEngine internal constructor(
     private val cfg: EngineConfig,
     private val threadsNow: () -> Int,
-    private val onDead: (String) -> Unit
+    private val onDead: (String) -> Unit,
+    private val startProcess: (Boolean) -> Process
 ) {
-    private class Job(val fen: String, val cb: (List<PvLine>, Int) -> Unit) {
+    constructor(ctx: Context, cfg: EngineConfig, threadsNow: () -> Int, onDead: (String) -> Unit) :
+        this(cfg, threadsNow, onDead, processFactory(ctx))
+
+    companion object {
+        private fun processFactory(ctx: Context): (Boolean) -> Process {
+            val bin = File(ctx.applicationInfo.nativeLibraryDir, "libstockfish.so")
+            require(bin.exists()) { "libstockfish.so não encontrado (veja o README)" }
+            check(cpuHasDotProd()) { "este celular não tem suporte à CPU do motor (dotprod). Veja o README." }
+            return { nice ->
+                val builder = if (nice) ProcessBuilder("/system/bin/sh", "-c", "exec nice -n 8 '${bin.absolutePath}'")
+                    else ProcessBuilder(bin.absolutePath)
+                builder.redirectErrorStream(true).start()
+            }
+        }
+
+        private fun cpuHasDotProd(): Boolean {
+            return try {
+                val txt = File("/proc/cpuinfo").readText()
+                val feats = txt.lineSequence().filter { it.startsWith("Features") }.toList()
+                if (feats.isEmpty()) true else feats.any { it.contains("asimddp") }
+            } catch (_: Exception) { true }
+        }
+    }
+
+    private class Job(val fen: String, val cb: (List<PvLine>, Int, Boolean) -> Unit) {
         val group = HashMap<Int, PvLine>()
         var groupDepth = -1
         var lastBest: String? = null
+        var lastDepth = -1
         var stable = 0
         var startMs = 0L
         var baseMs = 0
+        var lastLines: List<PvLine> = emptyList()
     }
 
     private val lock = Any()
@@ -65,24 +91,17 @@ class UciEngine(
     private var pending: Job? = null
     private var searching = false
     private var stopSent = false
-    private var closed = false
+    @Volatile private var closed = false
     private var needNewGame = false
     private var appliedThreads = -1
 
     init {
         try {
-            val bin = File(ctx.applicationInfo.nativeLibraryDir, "libstockfish.so")
-            require(bin.exists()) { "libstockfish.so não encontrado (veja o README)" }
-            check(cpuHasDotProd()) { "este celular não tem suporte à CPU do motor (dotprod). Veja o README." }
-
-            // tenta rodar com prioridade baixa (nice) para não travar o jogo; se não der, roda normal
             var ok = false
-            try {
-                ok = handshake(ProcessBuilder("/system/bin/sh", "-c", "exec nice -n 8 '${bin.absolutePath}'"))
-            } catch (_: Exception) {}
+            try { ok = handshake(startProcess(true)) } catch (_: Exception) {}
             if (!ok) {
                 killQuiet()
-                check(handshake(ProcessBuilder(bin.absolutePath))) { "o motor não respondeu" }
+                check(handshake(startProcess(false))) { "o motor não respondeu" }
             }
 
             send("setoption name Hash value ${cfg.hashMb}")
@@ -103,16 +122,8 @@ class UciEngine(
         }
     }
 
-    private fun cpuHasDotProd(): Boolean {
-        return try {
-            val txt = File("/proc/cpuinfo").readText()
-            val feats = txt.lineSequence().filter { it.startsWith("Features") }.toList()
-            if (feats.isEmpty()) true else feats.any { it.contains("asimddp") }
-        } catch (_: Exception) { true }
-    }
-
-    private fun handshake(pb: ProcessBuilder): Boolean {
-        proc = pb.redirectErrorStream(true).start()
+    private fun handshake(process: Process): Boolean {
+        proc = process
         out = proc.outputStream.bufferedWriter()
         inp = proc.inputStream.bufferedReader()
         send("uci")
@@ -134,10 +145,9 @@ class UciEngine(
 
     // ---------- API ----------
 
-    /** Começa a analisar [fen]; cancela a análise anterior. [cb] recebe (linhas, estabilidade do melhor lance). */
-    fun analyse(fen: String, cb: (List<PvLine>, Int) -> Unit) {
+    /** Começa a analisar [fen]; cancela a análise anterior. [cb] recebe (linhas, estabilidade, análise finalizada). */
+    fun analyse(fen: String, cb: (List<PvLine>, Int, Boolean) -> Unit) {
         val job = Job(fen, cb)
-        var startNow = false
         synchronized(lock) {
             if (closed) return
             if (searching) {
@@ -145,10 +155,9 @@ class UciEngine(
                 current = null
                 if (!stopSent) { stopSent = true; send("stop") }
             } else {
-                startNow = true
+                beginLocked(job)
             }
         }
-        if (startNow) begin(job)
     }
 
     /** Para a análise em andamento (ex.: não é mais a sua vez). */
@@ -173,21 +182,20 @@ class UciEngine(
 
     // ---------- interno ----------
 
-    private fun begin(job: Job) {
+    // Called with lock held so a new request cannot race a pending bestmove.
+    private fun beginLocked(job: Job) {
         val t = threadsNow().coerceAtLeast(1)
-        val ms = if (t < cfg.threads) cfg.moveMs * 2 / 3 else cfg.moveMs
-        synchronized(lock) {
-            if (closed) return
-            current = job
-            searching = true
-            stopSent = false
-            job.startMs = System.currentTimeMillis()
-            job.baseMs = ms
-            if (t != appliedThreads) { appliedThreads = t; send("setoption name Threads value $t") }
-            if (needNewGame) { needNewGame = false; send("ucinewgame") }
-            send("position fen ${job.fen}")
-            send("go movetime ${ms * 2}")   // teto duro: 2x o tempo normal
-        }
+        val ms = if (t < cfg.threads && cfg.earlyStop) cfg.moveMs * 2 / 3 else cfg.moveMs
+        if (closed) return
+        current = job
+        searching = true
+        stopSent = false
+        job.startMs = System.nanoTime() / 1_000_000
+        job.baseMs = ms
+        if (t != appliedThreads) { appliedThreads = t; send("setoption name Threads value $t") }
+        if (needNewGame) { needNewGame = false; send("ucinewgame") }
+        send("position fen ${job.fen}")
+        send("go movetime ${ms * 2}")
     }
 
     private fun readLoop() {
@@ -195,7 +203,7 @@ class UciEngine(
             while (true) {
                 val l = inp.readLine() ?: break
                 if (l.startsWith("info ")) onInfo(l)
-                else if (l.startsWith("bestmove")) onBestMove()
+                else if (l.startsWith("bestmove")) onBestMove(l)
             }
         } catch (_: Exception) {}
         if (!closed) onDead("O motor parou. Toque em Iniciar de novo.")
@@ -205,41 +213,56 @@ class UciEngine(
         val job = synchronized(lock) { current } ?: return
         if (l.contains("lowerbound") || l.contains("upperbound")) return
         val p = parseInfo(l) ?: return
-        if (job.groupDepth != -1 && p.depth != job.groupDepth) flush(job, false)
+        if (job.groupDepth != -1 && p.depth != job.groupDepth) flush(job)
         job.groupDepth = p.depth
         job.group[p.rank] = p
-        if (job.group.size >= cfg.multiPv) flush(job, false)
+        if (job.group.size >= cfg.multiPv) flush(job)
     }
 
-    private fun onBestMove() {
-        val (job, next) = synchronized(lock) {
+    private fun onBestMove(line: String) {
+        val bestMove = line.split(' ').getOrNull(1)
+        synchronized(lock) {
+            val job = current
+            if (job != null) {
+                flush(job, allowStop = false)
+                // Only publish a final result when it matches Stockfish's bestmove.
+                if (job.lastLines.firstOrNull()?.move == bestMove) {
+                    job.cb(job.lastLines, job.stable, true)
+                }
+            }
             searching = false
             stopSent = false
-            val pair = Pair(current, pending)
+            current = null
+            val next = pending
             pending = null
-            pair
+            if (next != null) beginLocked(next)
         }
-        if (job != null) flush(job, true)
-        if (next != null) begin(next)
     }
 
-    private fun flush(job: Job, final: Boolean) {
+    private fun flush(job: Job, allowStop: Boolean = true) {
         if (job.group.isEmpty()) return
         val lines = job.group.values.sortedBy { it.rank }
         job.group.clear()
         job.groupDepth = -1
         val top = lines.first()
+        // A partial MultiPV update without rank 1 cannot be used as the best move.
+        if (top.rank != 1 || top.depth < job.lastDepth) return
+        job.lastLines = lines
 
-        if (top.move == job.lastBest) job.stable++ else { job.stable = 0; job.lastBest = top.move }
+        if (top.move != job.lastBest) {
+            job.stable = 0
+            job.lastBest = top.move
+        } else if (top.depth > job.lastDepth) {
+            job.stable++
+        }
+        job.lastDepth = top.depth
 
-        // não mostra profundidades muito rasas (lances ruins); o resultado final sempre aparece
-        if (top.depth >= 8 || final) job.cb(lines, job.stable)
+        if (top.depth >= 8) job.cb(lines, job.stable, false)
 
-        if (!final) {
-            val elapsed = System.currentTimeMillis() - job.startMs
+        if (allowStop && cfg.earlyStop) {
+            val elapsed = System.nanoTime() / 1_000_000 - job.startMs
             val mateFound = top.mate != null && top.mate > 0 && top.depth >= 12
             val settled = top.depth >= cfg.earlyDepth && job.stable >= cfg.earlyStable && elapsed >= cfg.minMs
-            // tempo normal esgotado: só para se o melhor lance já está firme; senão pensa mais (até o teto)
             val normalOver = elapsed >= job.baseMs && job.stable >= 2
             if (mateFound || settled || normalOver) {
                 synchronized(lock) {
