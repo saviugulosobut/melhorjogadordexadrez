@@ -57,42 +57,92 @@ class BrowserActivity : Activity() {
 
   let boardEl = null, canvas = null, obs = null, ro = null;
   let arrows = [], panel = 0;
-  let lastPlacement = '', lastTurn = -9, lastStatusAt = 0, timer = 0;
+  let lastPlacement = '', lastTurn = -9, lastStatusAt = 0, diagAt = 0, timer = 0;
 
-  function deepFind(sel, root, depth) {
-    root = root || document; depth = depth || 0;
-    const hit = root.querySelector(sel);
-    if (hit) return hit;
-    if (depth > 2) return null;
-    const hosts = root.querySelectorAll('*');
-    for (let i = 0; i < hosts.length; i++) {
-      const sh = hosts[i].shadowRoot;
-      if (sh) { const r = deepFind(sel, sh, depth + 1); if (r) return r; }
+  // ---------- utilidades de DOM (atravessam shadow roots) ----------
+
+  function findAll(sel, root, out) {
+    root = root || document; out = out || [];
+    const hits = root.querySelectorAll(sel);
+    for (let i = 0; i < hits.length; i++) out.push(hits[i]);
+    if (root.shadowRoot) findAll(sel, root.shadowRoot, out);
+    const all = root.querySelectorAll('*');
+    for (let i = 0; i < all.length; i++) {
+      const sh = all[i].shadowRoot;
+      if (sh) findAll(sel, sh, out);
+    }
+    return out;
+  }
+
+  function up(el) {
+    if (!el) return null;
+    if (el.parentElement) return el.parentElement;
+    const r = el.getRootNode && el.getRootNode();
+    return (r && r.host) || null;
+  }
+
+  // ---------- localizar o tabuleiro ----------
+
+  function boardish(el) {
+    if (!el || !el.isConnected) return false;
+    if (el.classList && el.classList.contains('piece')) return false;
+    return findAll('.piece, [class*="square-"]', el).length >= 16;
+  }
+
+  // sem id/selector fixo: sobe a partir de uma peca/casa ate o container do tabuleiro
+  function findBoardGeneric() {
+    const anchors = findAll('.piece, [class*="square-"]');
+    if (!anchors.length) return null;
+    const lim = Math.min(anchors.length, 64);
+    for (let i = 0; i < lim; i++) {
+      let el = anchors[i];
+      for (let d = 0; d < 12 && el; d++) {
+        if (findAll('[class*="square-"]', el).length >= 32) return el;
+        el = up(el);
+      }
     }
     return null;
   }
 
   function findBoard() {
-    if (boardEl && boardEl.isConnected) return boardEl;
-    boardEl = deepFind('wc-chess-board') || deepFind('chess-board') ||
-              deepFind('#board-single') || deepFind('#board-play-computer');
-    return boardEl;
+    if (boardish(boardEl)) return boardEl;
+    boardEl = null;
+    const known = findAll('wc-chess-board, chess-board, #board-single, #board-play-computer, .board');
+    for (let i = 0; i < known.length; i++) {
+      if (boardish(known[i])) { boardEl = known[i]; return boardEl; }
+    }
+    const g = findBoardGeneric();
+    if (g) boardEl = g;
+    return g;
   }
 
   function mount(b) {
-    if (canvas && canvas.isConnected && canvas.parentNode === b) return;
+    const host = b.shadowRoot || b;
+    if (canvas && canvas.isConnected && canvas.parentNode === host) return;
     boardEl = b;
     if (getComputedStyle(b).position === 'static') b.style.position = 'relative';
     canvas = document.createElement('canvas');
     canvas.style.cssText =
       'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:9';
-    b.appendChild(canvas);
+    host.appendChild(canvas);
     if (ro) ro.disconnect();
     ro = new ResizeObserver(function () { paint(); });
     ro.observe(b);
   }
 
-  function cellOf(el, b, sq, br) {
+  function pieceList(b) {
+    return findAll('.piece', b);
+  }
+
+  function isFlipped(b) {
+    if (b.matches('.flipped') || (b.closest && b.closest('.flipped'))) return true;
+    const a1 = b.querySelector('.square-11') || findAll('.square-11', b)[0];
+    const h8 = b.querySelector('.square-88') || findAll('.square-88', b)[0];
+    if (a1 && h8) return a1.getBoundingClientRect().left > h8.getBoundingClientRect().left;
+    return false;
+  }
+
+  function cellOf(el, br, sqx, sqy) {
     const d = el.getAttribute('data-square');
     if (d) {
       const m = /^([a-h])([1-8])$/.exec(d);
@@ -101,26 +151,28 @@ class BrowserActivity : Activity() {
     const m = /square-(\d)(\d)/.exec(el.getAttribute('class') || '');
     if (m) return [+m[1] - 1, +m[2] - 1];
     const r = el.getBoundingClientRect();
-    return [Math.floor((r.left + r.width / 2 - br.left) / sq),
-            Math.floor((r.top + r.height / 2 - br.top) / sq)];
+    return [Math.floor((r.left + r.width / 2 - br.left) / sqx),
+            Math.floor((r.top + r.height / 2 - br.top) / sqy)];
   }
 
   function read() {
     const b = findBoard();
     if (!b) return null;
-    if (b.querySelector('.piece.dragging')) return null;
+    const pl = pieceList(b);
+    for (let i = 0; i < pl.length; i++) {
+      if ((pl[i].getAttribute('class') || '').indexOf('dragging') >= 0) return null;
+    }
     const br = b.getBoundingClientRect();
-    const sq = br.width / 8;
-    if (!sq) return null;
+    const sqx = br.width / 8, sqy = br.height / 8;
+    if (!sqx || !sqy) return null;
     const grid = [];
     for (let i = 0; i < 8; i++) grid.push(['.', '.', '.', '.', '.', '.', '.', '.']);
-    const pieces = b.querySelectorAll('.piece');
     let n = 0;
-    for (let i = 0; i < pieces.length; i++) {
-      const el = pieces[i];
+    for (let i = 0; i < pl.length; i++) {
+      const el = pl[i];
       const t = / (w|b)([pnbrqk]) /.exec(' ' + (el.getAttribute('class') || '') + ' ');
       if (!t) continue;
-      const c = cellOf(el, b, sq, br);
+      const c = cellOf(el, br, sqx, sqy);
       if (c[0] < 0 || c[0] > 7 || c[1] < 0 || c[1] > 7) continue;
       grid[7 - c[1]][c[0]] = t[1] === 'w' ? t[2].toUpperCase() : t[2];
       n++;
@@ -135,7 +187,7 @@ class BrowserActivity : Activity() {
       if (run) out += run;
       return out;
     }).join('/');
-    return { placement: placement, flipped: b.classList.contains('flipped') };
+    return { placement: placement, flipped: isFlipped(b) };
   }
 
   function turn() {
@@ -157,7 +209,15 @@ class BrowserActivity : Activity() {
 
   function tick() {
     const b = findBoard();
-    if (!b) { status('Sem tabuleiro - abra uma partida.'); return; }
+    if (!b) {
+      if (Date.now() - diagAt > 2000) {
+        diagAt = Date.now();
+        status('Sem tabuleiro | hosts=' + findAll('wc-chess-board, chess-board, .board').length +
+               ' pieces=' + findAll('.piece').length +
+               ' casas=' + findAll('[class*="square-"]').length);
+      }
+      return;
+    }
     mount(b);
     const r = read();
     if (!r) return;
@@ -203,31 +263,32 @@ class BrowserActivity : Activity() {
   function paint() {
     const b = boardEl;
     if (!b || !canvas) return;
-    const size = b.clientWidth;
-    if (!size) return;
+    const cw = b.clientWidth, ch = b.clientHeight;
+    if (!cw || !ch) return;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(size * dpr);
-    canvas.height = Math.round(size * dpr);
+    canvas.width = Math.round(cw * dpr);
+    canvas.height = Math.round(ch * dpr);
     const c = canvas.getContext('2d');
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.clearRect(0, 0, size, size);
+    c.clearRect(0, 0, cw, ch);
     if (!arrows.length) return;
 
-    const sq = size / 8;
-    const flip = b.classList.contains('flipped');
+    const sqx = cw / 8, sqy = ch / 8;
+    const sq = Math.min(sqx, sqy);
+    const flip = isFlipped(b);
     const pos = function (s) {
       const f = s.charCodeAt(0) - 97, r = +s[1] - 1;
-      return flip ? [(7 - f + 0.5) * sq, (r + 0.5) * sq]
-                  : [(f + 0.5) * sq, (7 - r + 0.5) * sq];
+      return flip ? [(7 - f + 0.5) * sqx, (r + 0.5) * sqy]
+                  : [(f + 0.5) * sqx, (7 - r + 0.5) * sqy];
     };
 
     const best = arrows.filter(function (a) { return a.r === 1; })[0];
     if (best) {
       const p = pos(best.f), q = pos(best.t);
       c.fillStyle = 'rgba(255,160,0,0.38)';
-      c.fillRect(p[0] - sq / 2, p[1] - sq / 2, sq, sq);
+      c.fillRect(p[0] - sqx / 2, p[1] - sqy / 2, sqx, sqy);
       c.fillStyle = 'rgba(255,160,0,0.55)';
-      c.fillRect(q[0] - sq / 2, q[1] - sq / 2, sq, sq);
+      c.fillRect(q[0] - sqx / 2, q[1] - sqy / 2, sqx, sqy);
     }
 
     arrows.slice().sort(function (p, q) { return q.r - p.r; })
@@ -244,7 +305,7 @@ class BrowserActivity : Activity() {
     const h = fs * 1.45;
     let w = 0;
     rows.forEach(function (a) { w = Math.max(w, c.measureText(a.s).width); });
-    w = Math.min(w + fs * 1.6, size - fs);
+    w = Math.min(w + fs * 1.6, cw - fs);
     const top = sq * 0.12;
     c.fillStyle = 'rgba(20,20,20,0.80)';
     c.fillRect(sq * 0.12, top, w, h * rows.length + fs * 0.5);
@@ -281,7 +342,8 @@ class BrowserActivity : Activity() {
       const b = findBoard();
       if (!b) return false;
       const pick = function (s) {
-        return b.querySelector('.square-' + (s.charCodeAt(0) - 96) + s[1]);
+        const sel = '.square-' + (s.charCodeAt(0) - 96) + s[1];
+        return b.querySelector(sel) || findAll(sel, b)[0];
       };
       const a = pick(from), z = pick(to);
       if (!a || !z) return false;
@@ -306,7 +368,8 @@ class BrowserActivity : Activity() {
       return;
     }
     mount(b);
-    obs.observe(b, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    obs.observe(b.shadowRoot || b,
+      { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     schedule();
   }
   watch();
@@ -581,3 +644,4 @@ class BrowserActivity : Activity() {
         super.onDestroy()
     }
 }
+            
