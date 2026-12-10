@@ -34,13 +34,9 @@ class MainActivity : Activity() {
             text = "Melhor Jogador de Xadrez v6\n\n" +
                 "DOIS MODOS:\n\n" +
                 "A) NAVEGADOR DO APP (recomendado, online e bots)\n" +
-                "O chess.com abre dentro do app e o tabuleiro e lido pela propria pagina: " +
-                "sem captura de tela, sem calibracao e sem seta piscando. Funciona em partida online, " +
-                "contra bots e invertido (jogando de pretas).\n" +
-                "1. Toque em Abrir no navegador do app.\n" +
-                "2. Entre com usuario e senha (login pelo Google costuma ser recusado dentro do app).\n" +
-                "3. Escolha uma partida. As setas aparecem na sua vez.\n" +
-                "4. Auto: on joga o lance sozinho com atraso.\n\n" +
+                "O app lê os dados do tabuleiro na página, sem captura de tela nem calibração.\n" +
+                "1. Toque em Treinar contra bots e escolha um bot.\n" +
+                "2. Toque na seta do menu para ver o estado da leitura ou recarregar a página.\n\n" +
                 "B) SOBREPOSICAO (modo antigo, so para bots/analise)\n" +
                 "1. Escolha o modo e o no de setas abaixo.\n" +
                 "2. Toque em Iniciar e conceda as permissoes.\n" +
@@ -53,7 +49,10 @@ class MainActivity : Activity() {
             root.addView(this, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        btn("Abrir no navegador do app (online)") {
+        btn("Treinar contra bots") {
+            startActivity(Intent(this, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_OPEN_BOTS, true))
+        }
+        btn("Abrir Chess.com no navegador do app") {
             startActivity(Intent(this, BrowserActivity::class.java))
         }
 

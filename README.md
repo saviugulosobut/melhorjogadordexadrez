@@ -60,7 +60,29 @@ Use apenas em partidas contra bots, treino ou análise.
 
 Também dá para escolher 1, 2 ou 3 setas. Com 1 seta o motor foca todo o esforço no melhor lance.
 
-## Como usar
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:25162aec4a098ebd122bb3beed7e532aa626b2ec1669ae1b9847454a38660843 -->
+
+## Navegador do app
+
+Toque em **Treinar contra bots** para abrir o Chess.com no app e iniciar uma partida de treino.
+Não é preciso conceder acesso à captura de tela nem calibrar o tabuleiro. Abra o menu no canto
+superior para ver o estado da leitura, controlar as setas ou recarregar a página.
+
+Quando o tabuleiro fornece o FEN completo, o app mantém os direitos de roque, a casa de en passant
+e a vez de jogar. Se só as peças estiverem disponíveis, o app usa a indicação da página ou uma
+mudança observada para identificar a vez. Nesse modo, os direitos de roque e en passant podem ficar
+indisponíveis. Para páginas que só desenham o tabuleiro e não expõem a posição, use a sobreposição
+com calibração descrita abaixo.
+
+Para testar o leitor sem instalar o app, rode `python3 -m http.server 4173 --directory app/src`
+na raiz do repositório e abra `http://localhost:4173/test/web/` no Chromium.
+
+## Como usar a sobreposição
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 1. Abra o app, escolha o modo, toque em Iniciar e dê as permissões (sobrepor apps, captura de tela, notificações).
 2. Abra o chess.com numa partida NOVA (posição inicial) para calibrar (aparece "Calibrado!"). Só precisa fazer isso uma vez.
 3. As setas aparecem quando for a sua vez. Avaliação: + = vantagem para você, #N = mate em N. Para parar, toque na notificação.

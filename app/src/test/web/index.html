@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testes do leitor de tabuleiro</title>
+<style>
+  body { margin: 24px; font: 16px system-ui; }
+  h1 { font-size: 1.4rem; }
+  wc-chess-board, .board { display: block; width: 240px; height: 240px; background: #a7b585; }
+  .piece { display: inline-block; width: 12px; height: 12px; }
+  #board-demo { position: relative; margin-top: 12px; }
+  #board-demo .piece { position: absolute; display: grid; place-items: center; width: 12.5%; height: 12.5%; font-size: 28px; }
+  .light, .dark { position: absolute; width: 12.5%; height: 12.5%; }
+  .light { background: #eeeed2; }
+  .dark { background: #769656; }
+  button { margin: 4px; padding: 8px; }
+</style>
+<h1>Testes do leitor de tabuleiro</h1>
+<p id="summary" role="status">Executando…</p>
+<ol id="cases"></ol>
+<button id="flip" type="button">Inverter tabuleiro</button>
+<button id="move" type="button">Alternar posição</button>
+<div id="fixture"></div>
+<script src="../../main/assets/chess-board.js"></script>
+<script src="reader.test.js"></script>
+</html>

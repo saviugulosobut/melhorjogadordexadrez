@@ -33,6 +33,38 @@ object Fen {
 
     const val START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
 
+    /** Validates all fields before a page-supplied FEN is written to the UCI stream. */
+    fun forEngine(fen: String): Boolean {
+        if (fen.length > 120 || fen.any { it !in "prnbqkPRNBQK1234567890/wb-abcdefgh " }) return false
+        val fields = fen.split(' ')
+        if (fields.size != 6 || fields[1] !in setOf("w", "b")) return false
+        if (!fields[0].matches(Regex("[prnbqkPRNBQK1-8/]+"))) return false
+        val g = grid(fields[0]) ?: return false
+        if (!sane(g) || inCheck(g, fields[1] == "b")) return false
+
+        val rights = fields[2]
+        if (!rights.matches(Regex("-|K?Q?k?q?")) || rights.isEmpty()) return false
+        for ((i, right) in "KQkq".withIndex()) {
+            if (right !in rights) continue
+            val row = if (i < 2) 7 else 0
+            val rook = if (i % 2 == 0) 7 else 0
+            if (g[row][4] != (if (i < 2) 'K' else 'k') || g[row][rook] != (if (i < 2) 'R' else 'r')) return false
+        }
+
+        val ep = fields[3]
+        if (ep != "-") {
+            val white = fields[1] == "w"
+            if (ep.length != 2 || ep[0] !in 'a'..'h' || ep[1] != (if (white) '6' else '3')) return false
+            val c = ep[0] - 'a'
+            val row = 8 - ep[1].digitToInt()
+            val step = if (white) 1 else -1
+            if (g[row][c] != '.' || g[row - step][c] != '.') return false
+            if (g[row + step][c] != (if (white) 'p' else 'P')) return false
+        }
+        return fields[4].toIntOrNull()?.let { it >= 0 } == true &&
+            fields[5].toIntOrNull()?.let { it > 0 } == true
+    }
+
     /** Direitos de roque: so podem ser perdidos durante a partida (nunca recuperados). */
     class Rights {
         var wK = true; var wQ = true; var bK = true; var bQ = true
