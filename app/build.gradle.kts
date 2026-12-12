@@ -10,8 +10,8 @@ android {
         applicationId = "com.example.chessoverlay.blitz"
         minSdk = 26
         targetSdk = 34
-        versionCode = 71
-        versionName = "7.1-blitz"
+        versionCode = 72
+        versionName = "7.2-blitz"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes {

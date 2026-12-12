@@ -6,8 +6,10 @@ import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
@@ -79,8 +81,9 @@ class BrowserActivity : Activity() {
 
   let cv = null, ctx = null, arrows = [], panel = 0, fast = false;
   let rect = null, orient = false, okShown = false;
-  let lastFen = '', lastAt = 0, lastStatusAt = 0, diagAt = 0, shotAt = 0;
-  let shot = null, cachedEl = null;
+  let lastFen = '', lastPlaying = '', lastAt = 0, confirmPending = false;
+  let lastStatusAt = 0, diagAt = 0, shotAt = 0;
+  let shot = null, cachedEl = null, fallbackEl = null, nextBoardScan = 0;
 
   function status(msg, force) {
     const now = Date.now();
@@ -125,11 +128,15 @@ class BrowserActivity : Activity() {
 
   function boardEl() {
     if (cachedEl && cachedEl.isConnected && (gameOf(cachedEl) || boardCanvas(cachedEl))) return cachedEl;
+    const now = Date.now();
+    if (now < nextBoardScan && (!fallbackEl || fallbackEl.isConnected)) return fallbackEl;
+    nextBoardScan = now + 500;
     const list = findAll('wc-chess-board, chess-board, #board-single, #board-play-computer, .board');
     for (let i = 0; i < list.length; i++) {
       if (gameOf(list[i]) || boardCanvas(list[i])) { cachedEl = list[i]; return list[i]; }
     }
-    return list[0] || null;
+    fallbackEl = list[0] || null;
+    return fallbackEl;
   }
 
   // ---------- descoberta da API de jogo ----------
@@ -396,10 +403,15 @@ class BrowserActivity : Activity() {
     }
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    rect = { x: r.left, y: r.top, w: r.width, h: r.height };
+    const nextRect = { x: r.left, y: r.top, w: r.width, h: r.height };
 
     const g = gameOf(el);
-    orient = playingColor(g, el) === 'black';
+    const nextOrient = playingColor(g, el) === 'black';
+    const geometryChanged = !rect || rect.x !== nextRect.x || rect.y !== nextRect.y ||
+      rect.w !== nextRect.w || rect.h !== nextRect.h || orient !== nextOrient;
+    rect = nextRect;
+    orient = nextOrient;
+    if (geometryChanged) paint();
 
     let fen = '';
     if (g) { try { fen = g.getFEN(); } catch (e) {} }
@@ -417,11 +429,13 @@ class BrowserActivity : Activity() {
     }
     if (!fen) return;
 
-    if (fen !== lastFen || Date.now() - lastAt > (fast ? 120 : 400)) {
-      lastFen = fen; lastAt = Date.now();
-      try { Native.state(fen, orient ? 'black' : 'white'); } catch (e) {}
+    const now = Date.now(), playing = orient ? 'black' : 'white';
+    const changed = fen !== lastFen || playing !== lastPlaying;
+    if (changed || (confirmPending && now - lastAt >= (fast ? 120 : 400)) || now - lastAt >= 1200) {
+      if (changed && lastFen && fen !== lastFen && arrows.length) { arrows = []; paint(); }
+      lastFen = fen; lastPlaying = playing; lastAt = now; confirmPending = changed;
+      try { Native.state(fen, playing); } catch (e) {}
     }
-    paint();
   }
 
   // ---------- jogar ----------
@@ -445,6 +459,7 @@ class BrowserActivity : Activity() {
     clear: function () { arrows = []; paint(); },
     setPanel: function (n) { panel = n; paint(); },
     setFast: function (on) { fast = on; },
+    refresh: function () { lastFen = ''; lastPlaying = ''; lastAt = 0; confirmPending = false; },
     play: function (from, to, promo, expectedFen) {
       const el = boardEl();
       if (!el || !rect) return false;
@@ -483,6 +498,10 @@ class BrowserActivity : Activity() {
     }
 
     private val main = Handler(Looper.getMainLooper())
+    private data class LineUpdate(val generation: Int, val lines: List<PvLine>, val stability: Int)
+    private val linesLock = Any()
+    private var pendingLines: LineUpdate? = null
+    private var linesQueued = false
     private lateinit var web: WebView
     private lateinit var status: TextView
     private lateinit var body: LinearLayout
@@ -512,8 +531,9 @@ class BrowserActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // O navegador precisa de alternativas mesmo quando so uma seta esta configurada.
-        cfg = Settings.build(this).copy(multiPv = 3)
+        // Reserva capacidade para a pagina e reduz a memoria ocupada pelo motor no navegador.
+        val threadLimit = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 3)
+        cfg = Settings.build(this).let { it.copy(threads = it.threads.coerceAtMost(threadLimit), hashMb = it.hashMb.coerceAtMost(64)) }
         auto = Settings.auto(this)
         variation = Settings.variation(this)
         fast = Settings.fast(this)
@@ -582,6 +602,7 @@ class BrowserActivity : Activity() {
             playedKey = null
             Settings.setAuto(this, auto)
             b.text = if (auto) "Auto: on" else "Auto: off"
+            syncFastPolling()
             restartAnalysis()
         }
         act(if (fast) "Rapido: on" else "Rapido: off") { b ->
@@ -590,7 +611,7 @@ class BrowserActivity : Activity() {
             playedKey = null
             Settings.setFast(this, fast)
             b.text = if (fast) "Rapido: on" else "Rapido: off"
-            web.evaluateJavascript("window.__cheat && window.__cheat.setFast($fast)", null)
+            syncFastPolling()
             restartAnalysis()
         }
         body.addView(row)
@@ -679,13 +700,29 @@ class BrowserActivity : Activity() {
         v.evaluateJavascript(
             "window.__cheat && window.__cheat.setPanel(" + Settings.panel(this) + ")", null
         )
-        v.evaluateJavascript("window.__cheat && window.__cheat.setFast($fast)", null)
+        v.evaluateJavascript("window.__cheat && window.__cheat.setFast(${fast && auto})", null)
+    }
+
+    private fun syncFastPolling() {
+        web.evaluateJavascript("window.__cheat && window.__cheat.setFast(${fast && auto})", null)
+    }
+
+    private fun threadsNow(): Int {
+        var threads = cfg.threads
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                val thermal = (getSystemService(POWER_SERVICE) as PowerManager).currentThermalStatus
+                if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) threads = 1
+                else if (thermal >= PowerManager.THERMAL_STATUS_MODERATE) threads = minOf(threads, 2)
+            } catch (_: Exception) {}
+        }
+        return threads
     }
 
     private fun startEngine() {
         Thread {
             try {
-                val e = UciEngine(this, cfg, { cfg.threads }) { m -> postStatus(m) }
+                val e = UciEngine(this, cfg, { threadsNow() }) { m -> postStatus(m) }
                 engine = e
             } catch (ex: Exception) {
                 postStatus("Motor: " + ex.message)
@@ -731,13 +768,28 @@ class BrowserActivity : Activity() {
         readyEngine.analyse(
             fen,
             timeLimitMs = if (quick) FAST_SEARCH_MS else null,
-            multiPv = if (quick) 1 else cfg.multiPv,
+            multiPv = when { quick || !ourTurn -> 1; variation -> maxOf(2, cfg.multiPv); else -> cfg.multiPv },
             onComplete = if (quick) { move ->
                 main.post {
                     if (g == gen && auto && fast && ourTurn && MOVE.matches(move)) maybePlay(move)
                 }
             } else null
-        ) { lines, stab -> main.post { onLines(g, lines, stab) } }
+        ) { lines, stab -> queueLines(g, lines, stab) }
+    }
+
+    private fun queueLines(g: Int, lines: List<PvLine>, stability: Int) {
+        synchronized(linesLock) {
+            pendingLines = LineUpdate(g, lines, stability)
+            if (linesQueued) return
+            linesQueued = true
+        }
+        main.postDelayed({
+            val update = synchronized(linesLock) {
+                linesQueued = false
+                pendingLines.also { pendingLines = null }
+            }
+            if (update != null) onLines(update.generation, update.lines, update.stability)
+        }, 200)
     }
 
     private fun chooseVariation(lines: List<PvLine>): PvLine {
@@ -849,10 +901,12 @@ class BrowserActivity : Activity() {
     }
 
     private fun restartAnalysis() {
+        engine?.stop()
         stable = null
         analysedKey = null
         variedMove = null
         clearArrows()
+        web.evaluateJavascript("window.__cheat && window.__cheat.refresh()", null)
     }
 
     override fun onPause() {
