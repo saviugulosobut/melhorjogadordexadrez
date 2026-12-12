@@ -82,9 +82,9 @@ class BrowserActivity : Activity() {
   let lastFen = '', lastAt = 0, lastStatusAt = 0, diagAt = 0, shotAt = 0;
   let shot = null, cachedEl = null;
 
-  function status(msg) {
+  function status(msg, force) {
     const now = Date.now();
-    if (now - lastStatusAt < 2200) return;
+    if (!force && now - lastStatusAt < 2200) return;
     lastStatusAt = now;
     try { Native.status(msg); } catch (e) {}
   }
@@ -160,26 +160,16 @@ class BrowserActivity : Activity() {
     return null;
   }
 
-  function dump(el) {
-    const out = ['tag=' + (el ? el.tagName.toLowerCase() : '-')];
-    if (el) {
-      const keys = [];
-      for (const k in el) if (/game|fen|board|pixi|app|turn|move|state/i.test(k)) keys.push(k);
-      out.push('chaves=' + keys.slice(0, 14).join(','));
-      let g = null;
-      try { g = el.game; } catch (e) {}
-      if (g) {
-        const gk = [];
-        for (const k in g) if (/fen|turn|move|color|legal|state/i.test(k)) gk.push(k);
-        out.push('game=' + gk.slice(0, 14).join(','));
-      }
-    }
-    out.push('canvas=' + document.querySelectorAll('canvas').length);
-    return out.join(' ');
-  }
-
   function playingColor(g, el) {
-    if (g) { try { if (g.getPlayingColor) return g.getPlayingColor(); } catch (e) {} }
+    if (g) { try {
+      const readers = [g.getPlayingColor, g.getPlayingAs];
+      for (let i = 0; i < readers.length; i++) {
+        if (typeof readers[i] !== 'function') continue;
+        const color = readers[i].call(g);
+        if (color === 1 || color === 'white' || color === 'w') return 'white';
+        if (color === 2 || color === 'black' || color === 'b') return 'black';
+      }
+    } catch (e) {} }
     if (el && el.classList && el.classList.contains('flipped')) return 'black';
     return 'white';
   }
@@ -397,11 +387,10 @@ class BrowserActivity : Activity() {
     ensureCanvas();
     const el = boardEl();
     if (!el) {
+      okShown = false;
       if (Date.now() - diagAt > 2000) {
         diagAt = Date.now();
-        status('Sem tabuleiro | hosts=' +
-          findAll('wc-chess-board, chess-board, .board').length +
-          ' canvas=' + document.querySelectorAll('canvas').length);
+        status('Aguardando o tabuleiro carregar...');
       }
       return;
     }
@@ -415,14 +404,15 @@ class BrowserActivity : Activity() {
     let fen = '';
     if (g) { try { fen = g.getFEN(); } catch (e) {} }
     if (fen) {
-      if (!okShown) { okShown = true; status('API de jogo ok'); }
+      if (!okShown) { okShown = true; status('Tabuleiro conectado', true); }
     } else if (Date.now() - shotAt > (fast ? 250 : 700)) {
       shotAt = Date.now();
       const px = readPixels(el);
-      if (px) { fen = px; if (!okShown) { okShown = true; status('modo pixel (sem API)'); } }
-      else if (!okShown && Date.now() - diagAt > 2500) {
+      if (px) { fen = px; if (!okShown) { okShown = true; status('Tabuleiro conectado', true); } }
+      else if (Date.now() - diagAt > 2500) {
+        okShown = false;
         diagAt = Date.now();
-        status('sem API e sem pixels | ' + dump(el));
+        status('Aguardando o tabuleiro carregar...');
       }
     }
     if (!fen) return;
@@ -463,7 +453,14 @@ class BrowserActivity : Activity() {
       if (g && g.getFEN) { try { currentFen = g.getFEN(); } catch (e) { return false; } }
       if (currentFen !== expectedFen) return false;
       if (g && g.move) {
-        try { if (g.move({ from: from, to: to, promotion: promo || 'q' })) return true; } catch (e) {}
+        const move = { from: from, to: to, userGenerated: true };
+        if (promo) move.promotion = promo;
+        try {
+          const result = g.move(move);
+          if (result && result.type) return result.type === 'Move';
+          if (result === true) return true;
+          return g.getFEN() !== expectedFen;
+        } catch (e) { return false; }
       }
       const target = boardCanvas(el) || el;
       const a = squarePos(from), z = squarePos(to);
@@ -827,7 +824,7 @@ class BrowserActivity : Activity() {
         val delay = if (fast) 0 else if (variation) 2500 + rnd.nextInt(8501) else Settings.autoDelay(this) + rnd.nextInt(400)
         val from = move.substring(0, 2)
         val to = move.substring(2, 4)
-        val promo = if (move.length > 4) move.substring(4, 5) else "q"
+        val promo = if (move.length > 4) move.substring(4, 5) else ""
         main.postDelayed({
             if (playGeneration == playGen && auto && ourTurn && stable == key && candidate == key) {
                 web.evaluateJavascript(

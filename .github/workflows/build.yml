@@ -10,6 +10,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Testar leitura e envio de lances
+        run: node --test test/browser-page.test.cjs
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
