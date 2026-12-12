@@ -7,11 +7,11 @@ android {
     namespace = "com.example.chessoverlay"
     compileSdk = 34
     defaultConfig {
-        applicationId = "com.example.chessoverlay"
+        applicationId = "com.example.chessoverlay.blitz"
         minSdk = 26
         targetSdk = 34
-        versionCode = 50
-        versionName = "5.0"
+        versionCode = 70
+        versionName = "7.0-blitz"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes {

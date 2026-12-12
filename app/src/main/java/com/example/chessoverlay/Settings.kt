@@ -39,6 +39,10 @@ object Settings {
     fun auto(ctx: Context): Boolean = prefs(ctx).getBoolean("auto", false)
     fun setAuto(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("auto", on).apply() }
     fun autoDelay(ctx: Context): Int = prefs(ctx).getInt("autoDelay", 1200)
+    fun variation(ctx: Context): Boolean = prefs(ctx).getBoolean("variation", true)
+    fun setVariation(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("variation", on).apply() }
+    fun fast(ctx: Context): Boolean = prefs(ctx).getBoolean("fast", true)
+    fun setFast(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("fast", on).apply() }
 
     fun build(ctx: Context): EngineConfig {
         val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)

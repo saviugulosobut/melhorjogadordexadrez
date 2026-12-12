@@ -45,6 +45,7 @@ class BrowserActivity : Activity() {
 
     companion object {
         private const val HOME = "https://www.chess.com/play/online"
+        private const val FAST_SEARCH_MS = 650
         private val MOVE = Regex("[a-h][1-8][a-h][1-8][qrbn]?")
 
         private const val SHADOW_JS = """
@@ -76,7 +77,7 @@ class BrowserActivity : Activity() {
   const WIDTH  = [0.17, 0.12, 0.09, 0.08];
   const PROPS  = ['game', '__game', 'board', 'app', '__pixiApp'];
 
-  let cv = null, ctx = null, arrows = [], panel = 0;
+  let cv = null, ctx = null, arrows = [], panel = 0, fast = false;
   let rect = null, orient = false, okShown = false;
   let lastFen = '', lastAt = 0, lastStatusAt = 0, diagAt = 0, shotAt = 0;
   let shot = null, cachedEl = null;
@@ -415,7 +416,7 @@ class BrowserActivity : Activity() {
     if (g) { try { fen = g.getFEN(); } catch (e) {} }
     if (fen) {
       if (!okShown) { okShown = true; status('API de jogo ok'); }
-    } else if (Date.now() - shotAt > 700) {
+    } else if (Date.now() - shotAt > (fast ? 250 : 700)) {
       shotAt = Date.now();
       const px = readPixels(el);
       if (px) { fen = px; if (!okShown) { okShown = true; status('modo pixel (sem API)'); } }
@@ -426,7 +427,7 @@ class BrowserActivity : Activity() {
     }
     if (!fen) return;
 
-    if (fen !== lastFen || Date.now() - lastAt > 400) {
+    if (fen !== lastFen || Date.now() - lastAt > (fast ? 120 : 400)) {
       lastFen = fen; lastAt = Date.now();
       try { Native.state(fen, orient ? 'black' : 'white'); } catch (e) {}
     }
@@ -453,10 +454,14 @@ class BrowserActivity : Activity() {
     },
     clear: function () { arrows = []; paint(); },
     setPanel: function (n) { panel = n; paint(); },
-    play: function (from, to, promo) {
+    setFast: function (on) { fast = on; },
+    play: function (from, to, promo, expectedFen) {
       const el = boardEl();
       if (!el || !rect) return false;
       const g = gameOf(el);
+      let currentFen = lastFen;
+      if (g && g.getFEN) { try { currentFen = g.getFEN(); } catch (e) { return false; } }
+      if (currentFen !== expectedFen) return false;
       if (g && g.move) {
         try { if (g.move({ from: from, to: to, promotion: promo || 'q' })) return true; } catch (e) {}
       }
@@ -486,18 +491,22 @@ class BrowserActivity : Activity() {
     private lateinit var body: LinearLayout
     private lateinit var toggle: Button
     private var open = false
-    private var engine: UciEngine? = null
+    @Volatile private var engine: UciEngine? = null
     private lateinit var cfg: EngineConfig
 
     private var candidate: String? = null
     private var stable: String? = null
     private var analysedKey: String? = null
     private var playedKey: String? = null
+    private var playGeneration = 0
     private var insane = 0
     private var gen = 0
     private var show = true
     private var auto = false
+    private var variation = true
+    private var fast = true
     private var ourTurn = false
+    private var variedMove: String? = null
     private var lastPush = ""
     private var lastPushAt = 0L
     private val rnd = Random()
@@ -506,8 +515,11 @@ class BrowserActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        cfg = Settings.build(this)
+        // O navegador precisa de alternativas mesmo quando so uma seta esta configurada.
+        cfg = Settings.build(this).copy(multiPv = 3)
         auto = Settings.auto(this)
+        variation = Settings.variation(this)
+        fast = Settings.fast(this)
 
         val root = FrameLayout(this)
         web = WebView(this)
@@ -544,7 +556,7 @@ class BrowserActivity : Activity() {
         }
         body.addView(status)
 
-        val row = LinearLayout(this).apply {
+        var row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -562,13 +574,40 @@ class BrowserActivity : Activity() {
         }
         act(if (show) "Setas: on" else "Setas: off") { b ->
             show = !show
+            playGeneration++
+            playedKey = null
             b.text = if (show) "Setas: on" else "Setas: off"
-            if (!show) clearArrows()
+            restartAnalysis()
         }
         act(if (auto) "Auto: on" else "Auto: off") { b ->
             auto = !auto
+            playGeneration++
+            playedKey = null
             Settings.setAuto(this, auto)
             b.text = if (auto) "Auto: on" else "Auto: off"
+            restartAnalysis()
+        }
+        act(if (fast) "Rapido: on" else "Rapido: off") { b ->
+            fast = !fast
+            playGeneration++
+            playedKey = null
+            Settings.setFast(this, fast)
+            b.text = if (fast) "Rapido: on" else "Rapido: off"
+            web.evaluateJavascript("window.__cheat && window.__cheat.setFast($fast)", null)
+            restartAnalysis()
+        }
+        body.addView(row)
+        row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        act(if (variation) "Variar: on" else "Variar: off") { b ->
+            variation = !variation
+            playGeneration++
+            playedKey = null
+            Settings.setVariation(this, variation)
+            b.text = if (variation) "Variar: on" else "Variar: off"
+            restartAnalysis()
         }
         act("Painel " + (Settings.panel(this) + 1) + "/" + Settings.PANELS.size) { b ->
             Settings.nextPanel(this)
@@ -643,6 +682,7 @@ class BrowserActivity : Activity() {
         v.evaluateJavascript(
             "window.__cheat && window.__cheat.setPanel(" + Settings.panel(this) + ")", null
         )
+        v.evaluateJavascript("window.__cheat && window.__cheat.setFast($fast)", null)
     }
 
     private fun startEngine() {
@@ -662,14 +702,14 @@ class BrowserActivity : Activity() {
 
     fun postStatus(msg: String) = main.post {
         status.text = msg
-        if (!open && (msg.contains("parou") || msg.startsWith("Motor"))) {
+        if (!open && (msg.contains("parou") || msg.startsWith("Motor") || msg.startsWith("Lance automatico nao"))) {
             open = true
             applyBarState()
         }
     }
 
     private fun onState(fen: String, playing: String) {
-        if (!show) return
+        if (!show && !auto) return
         if (fen != candidate) { candidate = fen; return }
         if (fen == stable) return
         analyseNow(fen, playing)
@@ -680,26 +720,58 @@ class BrowserActivity : Activity() {
         if (parts.size < 2) return
         val grid = Fen.grid(parts[0]) ?: return
         if (!Fen.sane(grid)) { if (++insane >= 3) clearArrows(); return }
+        val readyEngine = engine ?: return
         insane = 0
         stable = fen
+        variedMove = null
         if (fen == analysedKey) return
         analysedKey = fen
 
         val whiteToMove = parts[1] == "w"
         ourTurn = whiteToMove == (playing == "white")
         val g = ++gen
-        engine?.analyse(fen) { lines, stab -> onLines(g, lines, stab) }
+        val quick = auto && fast
+        readyEngine.analyse(
+            fen,
+            timeLimitMs = if (quick) FAST_SEARCH_MS else null,
+            multiPv = if (quick) 1 else cfg.multiPv,
+            onComplete = if (quick) { move ->
+                main.post {
+                    if (g == gen && auto && fast && ourTurn && MOVE.matches(move)) maybePlay(move)
+                }
+            } else null
+        ) { lines, stab -> main.post { onLines(g, lines, stab) } }
+    }
+
+    private fun chooseVariation(lines: List<PvLine>): PvLine {
+        val best = lines.first()
+        // Nao troca um mate por uma avaliacao em centipeoes.
+        if (best.mate != null) return best
+        val options = lines.filter { it.mate == null && best.cp - it.cp in 0..60 }
+        if (options.isEmpty()) return best
+        val weights = options.map { when (it.rank) { 1 -> 5; 2 -> 3; else -> 2 } }
+        var pick = rnd.nextInt(weights.sum())
+        for (i in options.indices) {
+            if (pick < weights[i]) return options[i]
+            pick -= weights[i]
+        }
+        return best
     }
 
     private fun onLines(g: Int, lines: List<PvLine>, stab: Int) {
-        if (g != gen || !show) return
+        if (g != gen || (!show && !auto)) return
         val ok = lines.filter { MOVE.matches(it.move) }
         if (ok.isEmpty()) return
         val best = ok.first()
+        if (variation && !(auto && fast) && variedMove == null && best.depth >= 14 && stab >= 2) {
+            variedMove = chooseVariation(ok).move
+        }
+        val chosen = if (variation) ok.firstOrNull { it.move == variedMove } ?: best else best
 
         val arr = JSONArray()
         if (ourTurn) {
-            for (l in ok) {
+            val shown = (listOf(chosen) + ok.filter { it.move != chosen.move }).take(Settings.lines(this))
+            for ((index, l) in shown.withIndex()) {
                 val conf = if (l.depth >= 20 && stab >= 4) "alta" else if (stab >= 2) "media" else "baixa"
                 val next = l.pv.drop(1).take(2).joinToString(" ")
                 val label = l.rank.toString() + ". " + l.move + "  " + l.scoreText + "  " +
@@ -709,13 +781,13 @@ class BrowserActivity : Activity() {
                 arr.put(JSONObject().apply {
                     put("f", l.move.substring(0, 2))
                     put("t", l.move.substring(2, 4))
-                    put("r", l.rank)
+                    put("r", index + 1)
                     put("s", label)
                 })
             }
-            val reply = best.pv.getOrNull(1)
+            val reply = chosen.pv.getOrNull(1)
             if (reply != null && MOVE.matches(reply)) {
-                val then = best.pv.getOrNull(2)
+                val then = chosen.pv.getOrNull(2)
                 arr.put(JSONObject().apply {
                     put("f", reply.substring(0, 2))
                     put("t", reply.substring(2, 4))
@@ -733,6 +805,11 @@ class BrowserActivity : Activity() {
             })
         }
 
+        if (auto && !fast && ourTurn && best.depth >= 14 && stab >= 2 && (!variation || variedMove != null)) {
+            maybePlay(chosen.move)
+        }
+
+        if (!show) return
         val sig = arr.toString()
         val now = SystemClock.uptimeMillis()
         if (sig == lastPush && now - lastPushAt < 1200) return
@@ -740,27 +817,45 @@ class BrowserActivity : Activity() {
         lastPushAt = now
         web.evaluateJavascript("window.__cheat && window.__cheat.draw(" + JSONObject.quote(sig) + ")", null)
 
-        if (auto && ourTurn && best.depth >= 14 && stab >= 2) maybePlay(best.move)
     }
 
     private fun maybePlay(move: String) {
         val key = stable ?: return
         if (playedKey == key) return
         playedKey = key
-        val delay = Settings.autoDelay(this) + rnd.nextInt(400)
+        val playGen = ++playGeneration
+        val delay = if (fast) 0 else if (variation) 2500 + rnd.nextInt(8501) else Settings.autoDelay(this) + rnd.nextInt(400)
         val from = move.substring(0, 2)
         val to = move.substring(2, 4)
         val promo = if (move.length > 4) move.substring(4, 5) else "q"
         main.postDelayed({
-            if (auto && show) web.evaluateJavascript(
-                "window.__cheat && window.__cheat.play('" + from + "','" + to + "','" + promo + "')", null
-            )
+            if (playGeneration == playGen && auto && ourTurn && stable == key && candidate == key) {
+                web.evaluateJavascript(
+                    "window.__cheat && window.__cheat.play('" + from + "','" + to + "','" + promo + "'," + JSONObject.quote(key) + ")"
+                ) { result ->
+                    if (result != "true" && playGeneration == playGen && candidate == key) {
+                        postStatus("Lance automatico nao enviado. Jogue manualmente.")
+                    }
+                }
+                main.postDelayed({
+                    if (playGeneration == playGen && auto && candidate == key) {
+                        postStatus("Lance automatico nao confirmado. Confira o tabuleiro.")
+                    }
+                }, 1500)
+            }
         }, delay.toLong())
     }
 
     private fun clearArrows() {
         gen++
         web.evaluateJavascript("window.__cheat && window.__cheat.clear()", null)
+    }
+
+    private fun restartAnalysis() {
+        stable = null
+        analysedKey = null
+        variedMove = null
+        clearArrows()
     }
 
     override fun onPause() {

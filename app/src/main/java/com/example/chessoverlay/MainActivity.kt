@@ -31,7 +31,7 @@ class MainActivity : Activity() {
         }
         root.addView(TextView(this).apply {
             textSize = 16f
-            text = "Melhor Jogador de Xadrez v6\n\n" +
+            text = "Melhor Jogador Blitz\n\n" +
                 "DOIS MODOS:\n\n" +
                 "A) NAVEGADOR DO APP (recomendado, online e bots)\n" +
                 "O chess.com abre dentro do app e o tabuleiro e lido pela propria pagina: " +
@@ -40,7 +40,8 @@ class MainActivity : Activity() {
                 "1. Toque em Abrir no navegador do app.\n" +
                 "2. Entre com usuario e senha (login pelo Google costuma ser recusado dentro do app).\n" +
                 "3. Escolha uma partida. As setas aparecem na sua vez.\n" +
-                "4. Auto: on joga o lance sozinho com atraso.\n\n" +
+                "4. Ative Auto para jogar sozinho. Rapido usa uma busca curta para partidas de 1 minuto.\n" +
+                "5. Variar vale quando Rapido esta desligado.\n\n" +
                 "B) SOBREPOSICAO (modo antigo, so para bots/analise)\n" +
                 "1. Escolha o modo e o no de setas abaixo.\n" +
                 "2. Toque em Iniciar e conceda as permissoes.\n" +

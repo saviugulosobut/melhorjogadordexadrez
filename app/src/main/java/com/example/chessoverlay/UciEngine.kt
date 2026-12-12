@@ -46,7 +46,13 @@ class UciEngine(
     private val threadsNow: () -> Int,
     private val onDead: (String) -> Unit
 ) {
-    private class Job(val fen: String, val cb: (List<PvLine>, Int) -> Unit) {
+    private class Job(
+        val fen: String,
+        val timeLimitMs: Int?,
+        val multiPv: Int,
+        val onComplete: ((String) -> Unit)?,
+        val cb: (List<PvLine>, Int) -> Unit
+    ) {
         val group = HashMap<Int, PvLine>()
         var groupDepth = -1
         var lastBest: String? = null
@@ -68,6 +74,7 @@ class UciEngine(
     private var closed = false
     private var needNewGame = false
     private var appliedThreads = -1
+    private var appliedMultiPv = -1
 
     init {
         try {
@@ -87,6 +94,7 @@ class UciEngine(
 
             send("setoption name Hash value ${cfg.hashMb}")
             send("setoption name MultiPV value ${cfg.multiPv}")
+            appliedMultiPv = cfg.multiPv
             send("setoption name UCI_ShowWDL value true")
             val t = threadsNow().coerceAtLeast(1)
             appliedThreads = t
@@ -135,8 +143,16 @@ class UciEngine(
     // ---------- API ----------
 
     /** Começa a analisar [fen]; cancela a análise anterior. [cb] recebe (linhas, estabilidade do melhor lance). */
-    fun analyse(fen: String, cb: (List<PvLine>, Int) -> Unit) {
-        val job = Job(fen, cb)
+    fun analyse(
+        fen: String,
+        timeLimitMs: Int? = null,
+        multiPv: Int = cfg.multiPv,
+        onComplete: ((String) -> Unit)? = null,
+        cb: (List<PvLine>, Int) -> Unit
+    ) {
+        require(timeLimitMs == null || timeLimitMs > 0)
+        require(multiPv > 0)
+        val job = Job(fen, timeLimitMs, multiPv, onComplete, cb)
         var startNow = false
         synchronized(lock) {
             if (closed) return
@@ -184,9 +200,13 @@ class UciEngine(
             job.startMs = System.currentTimeMillis()
             job.baseMs = ms
             if (t != appliedThreads) { appliedThreads = t; send("setoption name Threads value $t") }
+            if (job.multiPv != appliedMultiPv) {
+                appliedMultiPv = job.multiPv
+                send("setoption name MultiPV value ${job.multiPv}")
+            }
             if (needNewGame) { needNewGame = false; send("ucinewgame") }
             send("position fen ${job.fen}")
-            send("go movetime ${ms * 2}")   // teto duro: 2x o tempo normal
+            send("go movetime ${job.timeLimitMs ?: ms * 2}")
         }
     }
 
@@ -195,7 +215,7 @@ class UciEngine(
             while (true) {
                 val l = inp.readLine() ?: break
                 if (l.startsWith("info ")) onInfo(l)
-                else if (l.startsWith("bestmove")) onBestMove()
+                else if (l.startsWith("bestmove")) onBestMove(l)
             }
         } catch (_: Exception) {}
         if (!closed) onDead("O motor parou. Toque em Iniciar de novo.")
@@ -208,10 +228,10 @@ class UciEngine(
         if (job.groupDepth != -1 && p.depth != job.groupDepth) flush(job, false)
         job.groupDepth = p.depth
         job.group[p.rank] = p
-        if (job.group.size >= cfg.multiPv) flush(job, false)
+        if (job.group.size >= job.multiPv) flush(job, false)
     }
 
-    private fun onBestMove() {
+    private fun onBestMove(line: String) {
         val (job, next) = synchronized(lock) {
             searching = false
             stopSent = false
@@ -219,7 +239,11 @@ class UciEngine(
             pending = null
             pair
         }
-        if (job != null) flush(job, true)
+        if (job != null) {
+            flush(job, true)
+            val move = line.split(' ').getOrNull(1)
+            if (move != null) job.onComplete?.invoke(move)
+        }
         if (next != null) begin(next)
     }
 
@@ -235,7 +259,7 @@ class UciEngine(
         // não mostra profundidades muito rasas (lances ruins); o resultado final sempre aparece
         if (top.depth >= 8 || final) job.cb(lines, job.stable)
 
-        if (!final) {
+        if (!final && job.timeLimitMs == null) {
             val elapsed = System.currentTimeMillis() - job.startMs
             val mateFound = top.mate != null && top.mate > 0 && top.depth >= 12
             val settled = top.depth >= cfg.earlyDepth && job.stable >= cfg.earlyStable && elapsed >= cfg.minMs
